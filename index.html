@@ -1,0 +1,4246 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Rescatando la Navidad</title>
+  <style>
+    /* Estilos generales para centrar el lienzo y adaptarlo a cualquier pantalla */
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at center, #1b2845 0%, #090e1c 100%);
+      font-family: 'Trebuchet MS', 'Nunito', 'Segoe UI', Rounded, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: none;
+    }
+
+    #contenedor-juego {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    canvas#lienzo {
+      display: block;
+      max-width: 100%;
+      max-height: 100%;
+      aspect-ratio: 16 / 9;
+      border-radius: 14px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.75), 0 0 0 3px rgba(255, 255, 255, 0.14);
+      background: #0f1b33;
+      cursor: pointer;
+    }
+
+    /* Controles táctiles grandes para dispositivos móviles */
+    #controles-tactiles {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      display: none;
+      justify-content: space-between;
+      align-items: flex-end;
+      padding: 18px 24px;
+      z-index: 10;
+    }
+
+    #controles-tactiles.visible {
+      display: flex;
+    }
+
+    .grupo-tactil {
+      display: flex;
+      gap: 14px;
+      pointer-events: auto;
+    }
+
+    .boton-tactil {
+      width: 78px;
+      height: 78px;
+      border-radius: 50%;
+      border: 3px solid rgba(255, 255, 255, 0.85);
+      background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.35), rgba(20, 40, 80, 0.62));
+      color: #ffffff;
+      font-size: 30px;
+      font-weight: 900;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+      backdrop-filter: blur(4px);
+      touch-action: none;
+      transition: transform 0.08s ease, background 0.08s ease;
+    }
+
+    .boton-tactil.saltar {
+      width: 92px;
+      height: 92px;
+      font-size: 18px;
+      letter-spacing: 0.5px;
+      background: radial-gradient(circle at 30% 30%, rgba(255, 110, 110, 0.65), rgba(180, 30, 45, 0.78));
+    }
+
+    .boton-tactil.activo {
+      transform: scale(0.92);
+      filter: brightness(1.25);
+    }
+
+    @media (max-width: 640px) {
+      .boton-tactil {
+        width: 64px;
+        height: 64px;
+        font-size: 24px;
+      }
+      .boton-tactil.saltar {
+        width: 76px;
+        height: 76px;
+        font-size: 15px;
+      }
+      #controles-tactiles {
+        padding: 12px 14px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="contenedor-juego">
+    <canvas id="lienzo" width="1280" height="720"></canvas>
+
+    <!-- Botones táctiles para jugar cómodamente en móvil o tableta -->
+    <div id="controles-tactiles" aria-label="Controles táctiles">
+      <div class="grupo-tactil">
+        <button class="boton-tactil" id="btn-izq" type="button" aria-label="Mover a la izquierda">◀</button>
+        <button class="boton-tactil" id="btn-der" type="button" aria-label="Mover a la derecha">▶</button>
+      </div>
+      <div class="grupo-tactil">
+        <button class="boton-tactil saltar" id="btn-salto" type="button" aria-label="Saltar">SALTAR</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // =========================================================================
+      // 1. CONFIGURACIÓN GENERAL Y CONSTANTES DEL JUEGO
+      // =========================================================================
+      const ANCHO = 1280;
+      const ALTO = 720;
+      const ALTURA_SUELO = 610;
+
+      // Reglas de puntuación y vidas
+      const PUNTOS_REGALO = 5;
+      const PUNTOS_ALCE = 3;
+      const PUNTOS_JEFE = 10;
+      const META_PUNTOS_NIVEL = 90;
+      const VIDAS_MAXIMAS = 5;
+      const DURACION_BASTON = 8.0;
+      const CLAVE_RECORD = 'rescatando_la_navidad_record_v1';
+
+      // Parámetros físicos suaves y amigables para niños
+      const GRAVEDAD = 1900;
+      const VELOCIDAD_SALTO = -865;
+      const VELOCIDAD_MAX_X = 370;
+      const ACELERACION_SUELO = 2450;
+      const ACELERACION_AIRE = 1700;
+      const FRICCION_SUELO = 2650;
+      const TIEMPO_COYOTE = 0.13;      // Margen tras salir de un borde
+      const TIEMPO_BUFFER_SALTO = 0.14; // Margen antes de aterrizar
+      const TIEMPO_INVENCIBILIDAD = 2.0;
+
+      // Estados posibles del juego
+      const ESTADOS = {
+        INTRO: 'INTRO',
+        MENU: 'MENU',
+        JUGANDO: 'JUGANDO',
+        PAUSA: 'PAUSA',
+        NIVEL_COMPLETADO: 'NIVEL_COMPLETADO',
+        GAME_OVER: 'GAME_OVER',
+        FINAL: 'FINAL'
+      };
+
+      const lienzo = document.getElementById('lienzo');
+      const ctx = lienzo.getContext('2d');
+      const contenedorTactil = document.getElementById('controles-tactiles');
+
+      // =========================================================================
+      // 2. SISTEMA DE SONIDO Y MÚSICA ORIGINAL (WEB AUDIO API)
+      // =========================================================================
+      const AudioNavidad = (() => {
+        let audioCtx = null;
+        let masterGain = null;
+        let musicaGain = null;
+        let sfxGain = null;
+        let silenciado = false;
+        let pasoMusica = 0;
+        let acumuladorMusica = 0;
+
+        // Melodía navideña 100% original (compás alegre en Do mayor)
+        // Frecuencias en Hz; 0 representa silencio
+        const MELODIA_ORIGINAL = [
+          523.25, 659.25, 783.99, 659.25, 880.00, 783.99, 659.25, 587.33,
+          523.25, 587.33, 659.25, 783.99, 659.25, 0,      587.33, 0,
+          698.46, 880.00, 783.99, 659.25, 587.33, 659.25, 523.25, 440.00,
+          493.88, 587.33, 659.25, 587.33, 523.25, 0,      523.25, 0
+        ];
+
+        const BAJO_ORIGINAL = [
+          261.63, 0, 196.00, 0, 220.00, 0, 196.00, 0,
+          261.63, 0, 196.00, 0, 196.00, 0, 196.00, 0,
+          174.61, 0, 261.63, 0, 196.00, 0, 220.00, 0,
+          196.00, 0, 196.00, 0, 261.63, 0, 196.00, 0
+        ];
+
+        const DURACION_PASO = 0.24;
+
+        function inicializar() {
+          if (!audioCtx) {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) return;
+            audioCtx = new Ctx();
+            masterGain = audioCtx.createGain();
+            musicaGain = audioCtx.createGain();
+            sfxGain = audioCtx.createGain();
+
+            musicaGain.gain.value = 0.16;
+            sfxGain.gain.value = 0.38;
+            masterGain.gain.value = silenciado ? 0 : 1;
+
+            musicaGain.connect(masterGain);
+            sfxGain.connect(masterGain);
+            masterGain.connect(audioCtx.destination);
+          }
+          if (audioCtx && audioCtx.state === 'suspended') {
+            audioCtx.resume().catch(() => {});
+          }
+        }
+
+        function alternarSilencio() {
+          inicializar();
+          silenciado = !silenciado;
+          if (masterGain && audioCtx) {
+            masterGain.gain.setTargetAtTime(silenciado ? 0 : 1, audioCtx.currentTime, 0.03);
+          }
+          return silenciado;
+        }
+
+        function estaSilenciado() {
+          return silenciado;
+        }
+
+        function tocarTono(frecuencia, duracion, tipo, volumen, destino, retardo = 0, deslizFrecuencia = null) {
+          if (!audioCtx || silenciado) return;
+          const inicio = audioCtx.currentTime + retardo;
+          const osc = audioCtx.createOscillator();
+          const env = audioCtx.createGain();
+
+          osc.type = tipo;
+          osc.frequency.setValueAtTime(frecuencia, inicio);
+          if (deslizFrecuencia !== null) {
+            osc.frequency.exponentialRampToValueAtTime(Math.max(30, deslizFrecuencia), inicio + duracion);
+          }
+
+          env.gain.setValueAtTime(0.0001, inicio);
+          env.gain.linearRampToValueAtTime(volumen, inicio + 0.012);
+          env.gain.exponentialRampToValueAtTime(0.0001, inicio + duracion);
+
+          osc.connect(env);
+          env.connect(destino);
+
+          osc.start(inicio);
+          osc.stop(inicio + duracion + 0.02);
+        }
+
+        // Campanitas navideñas al recoger un regalo
+        function sonidoRegalo() {
+          inicializar();
+          tocarTono(1046.5, 0.22, 'sine', 0.35, sfxGain, 0);
+          tocarTono(1318.5, 0.25, 'sine', 0.32, sfxGain, 0.05);
+          tocarTono(1567.98, 0.32, 'triangle', 0.28, sfxGain, 0.10);
+          tocarTono(2093.0, 0.28, 'sine', 0.18, sfxGain, 0.14);
+        }
+
+        // Tintineo alegre al pisar un alce
+        function sonidoAlce() {
+          inicializar();
+          tocarTono(330, 0.12, 'triangle', 0.35, sfxGain, 0, 620);
+          tocarTono(1174.66, 0.20, 'sine', 0.26, sfxGain, 0.04);
+          tocarTono(1567.98, 0.24, 'sine', 0.22, sfxGain, 0.09);
+        }
+
+        // Sonido suave de salto
+        function sonidoSalto() {
+          inicializar();
+          tocarTono(280, 0.13, 'sine', 0.22, sfxGain, 0, 560);
+        }
+
+        // Sonido al recibir daño
+        function sonidoDano() {
+          inicializar();
+          tocarTono(340, 0.16, 'triangle', 0.40, sfxGain, 0, 170);
+          tocarTono(220, 0.22, 'sawtooth', 0.15, sfxGain, 0.08, 110);
+        }
+
+        // Sonido al activar punto de control
+        function sonidoBanderin() {
+          inicializar();
+          tocarTono(587.33, 0.16, 'sine', 0.3, sfxGain, 0);
+          tocarTono(783.99, 0.18, 'sine', 0.3, sfxGain, 0.08);
+          tocarTono(1046.50, 0.30, 'sine', 0.32, sfxGain, 0.16);
+        }
+
+        // Sonido mágico cuando la meta se abre al llegar a 90 puntos
+        function sonidoMetaAbierta() {
+          inicializar();
+          const notas = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+          notas.forEach((n, i) => {
+            tocarTono(n, 0.35, 'sine', 0.24, sfxGain, i * 0.06);
+          });
+        }
+
+        // Fanfarria corta al completar un nivel
+        function sonidoNivelCompletado() {
+          inicializar();
+          const seq = [
+            { f: 523.25, d: 0.14, t: 0.00 },
+            { f: 659.25, d: 0.14, t: 0.11 },
+            { f: 783.99, d: 0.14, t: 0.22 },
+            { f: 1046.5, d: 0.42, t: 0.34 },
+            { f: 783.99, d: 0.12, t: 0.56 },
+            { f: 1046.5, d: 0.55, t: 0.68 }
+          ];
+          seq.forEach(s => {
+            tocarTono(s.f, s.d, 'triangle', 0.34, sfxGain, s.t);
+            tocarTono(s.f * 2, s.d * 0.8, 'sine', 0.14, sfxGain, s.t);
+          });
+        }
+
+        // Fanfarria triunfal al salvar la Navidad
+        function sonidoVictoriaFinal() {
+          inicializar();
+          const seq = [
+            { f: 523.25, d: 0.14, t: 0.00 },
+            { f: 659.25, d: 0.14, t: 0.12 },
+            { f: 783.99, d: 0.14, t: 0.24 },
+            { f: 880.00, d: 0.16, t: 0.36 },
+            { f: 1046.5, d: 0.28, t: 0.50 },
+            { f: 987.77, d: 0.14, t: 0.78 },
+            { f: 1046.5, d: 0.68, t: 0.92 }
+          ];
+          seq.forEach(s => {
+            tocarTono(s.f, s.d, 'triangle', 0.35, sfxGain, s.t);
+            tocarTono(s.f * 1.5, s.d * 0.7, 'sine', 0.14, sfxGain, s.t);
+          });
+        }
+
+        // Sonido suave de Game Over
+        function sonidoGameOver() {
+          inicializar();
+          const notas = [392.00, 349.23, 329.63, 261.63];
+          notas.forEach((f, i) => {
+            tocarTono(f, 0.28, 'triangle', 0.28, sfxGain, i * 0.18);
+          });
+        }
+
+        // Clic amigable de botón
+        function sonidoClic() {
+          inicializar();
+          tocarTono(740, 0.06, 'sine', 0.2, sfxGain, 0, 920);
+        }
+
+        // Campanitas ascendentes al activar el bastón de caramelo
+        function sonidoBaston() {
+          inicializar();
+          const notas = [523.25, 659.25, 783.99, 987.77, 1174.66, 1318.51, 1567.98];
+          notas.forEach((f, i) => {
+            tocarTono(f, 0.22, 'sine', 0.26, sfxGain, i * 0.045);
+            tocarTono(f * 2, 0.14, 'triangle', 0.1, sfxGain, i * 0.045);
+          });
+        }
+
+        // Aviso suave en los últimos 2 segundos del bastón de caramelo
+        function sonidoAvisoBaston() {
+          inicializar();
+          tocarTono(1318.5, 0.08, 'sine', 0.16, sfxGain, 0);
+        }
+
+        // Alerta al entrar en la zona del jefe
+        function sonidoAlertaJefe() {
+          inicializar();
+          tocarTono(220, 0.22, 'triangle', 0.32, sfxGain, 0, 293.66);
+          tocarTono(329.63, 0.28, 'triangle', 0.34, sfxGain, 0.18, 440);
+        }
+
+        // Impacto contundente al pisar a un jefe
+        function sonidoGolpeJefe() {
+          inicializar();
+          tocarTono(190, 0.18, 'triangle', 0.42, sfxGain, 0, 85);
+          tocarTono(659.25, 0.2, 'sine', 0.26, sfxGain, 0.04, 880);
+        }
+
+        // Explosión festiva al derrotar al jefe
+        function sonidoJefeDerrotado() {
+          inicializar();
+          const notas = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98];
+          notas.forEach((f, i) => {
+            tocarTono(f, 0.28, 'triangle', 0.3, sfxGain, i * 0.06);
+            tocarTono(f * 1.5, 0.22, 'sine', 0.16, sfxGain, i * 0.06);
+          });
+        }
+
+        // Avanza el secuenciador de música de fondo durante el juego
+        function actualizarMusica(dt, activa) {
+          if (!activa || !audioCtx || silenciado || audioCtx.state !== 'running') return;
+          acumuladorMusica += dt;
+          while (acumuladorMusica >= DURACION_PASO) {
+            acumuladorMusica -= DURACION_PASO;
+            const notaMel = MELODIA_ORIGINAL[pasoMusica];
+            const notaBajo = BAJO_ORIGINAL[pasoMusica];
+
+            if (notaMel > 0) {
+              // Sonido de celesta / campanita suave
+              tocarTono(notaMel, 0.22, 'sine', 0.28, musicaGain, 0);
+              tocarTono(notaMel * 2, 0.12, 'sine', 0.08, musicaGain, 0);
+            }
+            if (notaBajo > 0) {
+              tocarTono(notaBajo, 0.26, 'triangle', 0.24, musicaGain, 0);
+            }
+            pasoMusica = (pasoMusica + 1) % MELODIA_ORIGINAL.length;
+          }
+        }
+
+        return {
+          inicializar,
+          alternarSilencio,
+          estaSilenciado,
+          sonidoRegalo,
+          sonidoAlce,
+          sonidoSalto,
+          sonidoDano,
+          sonidoBanderin,
+          sonidoMetaAbierta,
+          sonidoNivelCompletado,
+          sonidoVictoriaFinal,
+          sonidoGameOver,
+          sonidoClic,
+          sonidoBaston,
+          sonidoAvisoBaston,
+          sonidoAlertaJefe,
+          sonidoGolpeJefe,
+          sonidoJefeDerrotado,
+          actualizarMusica
+        };
+      })();
+
+      // =========================================================================
+      // 3. GESTIÓN DE CONTROLES (TECLADO, RATÓN Y TÁCTIL)
+      // =========================================================================
+      const entrada = {
+        izquierda: false,
+        derecha: false,
+        saltoMantenido: false,
+        saltoRecienPresionado: false,
+        teclaSaltoAntes: false,
+        tactilIzq: false,
+        tactilDer: false,
+        tactilSalto: false,
+        esDispositivoTactil: ('ontouchstart' in window || navigator.maxTouchPoints > 0),
+        teclas: {}
+      };
+
+      const botonesCanvas = []; // Botones interactivos registrados en cada fotograma
+
+      function actualizarEstadoControles() {
+        entrada.izquierda = !!(entrada.teclas['ArrowLeft'] || entrada.teclas['KeyA'] || entrada.tactilIzq);
+        entrada.derecha = !!(entrada.teclas['ArrowRight'] || entrada.teclas['KeyD'] || entrada.tactilDer);
+        const saltoActual = !!(entrada.teclas['Space'] || entrada.teclas['ArrowUp'] || entrada.teclas['KeyW'] || entrada.tactilSalto);
+        entrada.saltoRecienPresionado = saltoActual && !entrada.teclaSaltoAntes;
+        entrada.saltoMantenido = saltoActual;
+        entrada.teclaSaltoAntes = saltoActual;
+      }
+
+      window.addEventListener('keydown', (e) => {
+        AudioNavidad.inicializar();
+        const codigosBloqueo = ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+        if (codigosBloqueo.includes(e.code)) {
+          e.preventDefault();
+        }
+        entrada.teclas[e.code] = true;
+
+        // Tecla P para pausar / reanudar
+        if (e.code === 'KeyP' && !e.repeat) {
+          if (juego.estado === ESTADOS.JUGANDO) {
+            juego.estado = ESTADOS.PAUSA;
+            AudioNavidad.sonidoClic();
+          } else if (juego.estado === ESTADOS.PAUSA) {
+            juego.estado = ESTADOS.JUGANDO;
+            AudioNavidad.sonidoClic();
+          }
+        }
+
+        // Tecla M para silenciar rápidamente
+        if (e.code === 'KeyM' && !e.repeat) {
+          AudioNavidad.alternarSilencio();
+        }
+
+        // Avance cómodo con Espacio o Enter en pantallas de historia/menús
+        if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) {
+          manejarAccionPantalla();
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        entrada.teclas[e.code] = false;
+      });
+
+      // Convierte coordenadas de pantalla a coordenadas lógicas 1280x720 del canvas
+      function obtenerPosCanvas(clientX, clientY) {
+        const rect = lienzo.getBoundingClientRect();
+        return {
+          x: (clientX - rect.left) * (ANCHO / rect.width),
+          y: (clientY - rect.top) * (ALTO / rect.height)
+        };
+      }
+
+      function manejarClicCanvas(clientX, clientY) {
+        AudioNavidad.inicializar();
+        const pos = obtenerPosCanvas(clientX, clientY);
+
+        // Comprobar botones dibujados en el lienzo (de último a primero)
+        for (let i = botonesCanvas.length - 1; i >= 0; i--) {
+          const b = botonesCanvas[i];
+          if (pos.x >= b.x && pos.x <= b.x + b.w && pos.y >= b.y && pos.y <= b.y + b.h) {
+            AudioNavidad.sonidoClic();
+            b.accion();
+            return;
+          }
+        }
+
+        // En la intro o final, tocar en cualquier zona avanza la escena
+        if (juego.estado === ESTADOS.INTRO) {
+          avanzarIntro();
+        } else if (juego.estado === ESTADOS.FINAL) {
+          avanzarFinal();
+        }
+      }
+
+      lienzo.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'touch') {
+          entrada.esDispositivoTactil = true;
+        }
+        manejarClicCanvas(e.clientX, e.clientY);
+      });
+
+      // Configurar botones táctiles HTML con soporte multitáctil
+      function enlazarBotonTactil(elemento, propiedad) {
+        const activar = (e) => {
+          e.preventDefault();
+          AudioNavidad.inicializar();
+          entrada.esDispositivoTactil = true;
+          entrada[propiedad] = true;
+          elemento.classList.add('activo');
+        };
+        const desactivar = (e) => {
+          e.preventDefault();
+          entrada[propiedad] = false;
+          elemento.classList.remove('activo');
+        };
+
+        elemento.addEventListener('pointerdown', activar);
+        elemento.addEventListener('pointerup', desactivar);
+        elemento.addEventListener('pointercancel', desactivar);
+        elemento.addEventListener('pointerleave', desactivar);
+      }
+
+      enlazarBotonTactil(document.getElementById('btn-izq'), 'tactilIzq');
+      enlazarBotonTactil(document.getElementById('btn-der'), 'tactilDer');
+      enlazarBotonTactil(document.getElementById('btn-salto'), 'tactilSalto');
+
+      // =========================================================================
+      // 4. DEFINICIÓN DE LOS 5 NIVELES Y GENERACIÓN DE ESCENARIOS
+      // =========================================================================
+      const TEMAS_NIVELES = [
+        {
+          id: 1,
+          nombre: '1. Montaña Nevada',
+          cielo: ['#10254f', '#3d7ac0', '#cbeeff'],
+          lunaColor: '#fffbe6',
+          capas: ['#8eb0d6', '#628ab8', '#dff2ff'],
+          nieblaColor: 'rgba(215, 240, 255, 0.28)',
+          luzAmbiente: 'rgba(130, 195, 255, 0.08)',
+          platBase: '#4b5f73',
+          platSombra: '#2a3745',
+          platBorde: '#7a94ad',
+          nieveColor: '#ffffff',
+          nieveSombra: '#cde8f9',
+          bufandaAlce: '#29b6f6',
+          campanaAlce: '#e0f7fa',
+          metaTipo: 'cartel',
+          particulas: 'nieve',
+          acento: '#6ec6ff'
+        },
+        {
+          id: 2,
+          nombre: '2. Pueblo Navideño',
+          cielo: ['#101633', '#2e2659', '#6e497d'],
+          lunaColor: '#ffe9a8',
+          capas: ['#262247', '#3a3159', '#e6e8f4'],
+          nieblaColor: 'rgba(255, 210, 165, 0.16)',
+          luzAmbiente: 'rgba(255, 195, 110, 0.09)',
+          platBase: '#874636',
+          platSombra: '#54261c',
+          platBorde: '#b86c56',
+          nieveColor: '#fff9f2',
+          nieveSombra: '#d7daf0',
+          bufandaAlce: '#ef5350',
+          campanaAlce: '#ffd54f',
+          metaTipo: 'arco',
+          particulas: 'luces',
+          acento: '#ffd54f'
+        },
+        {
+          id: 3,
+          nombre: '3. Bosque de Pinos',
+          cielo: ['#091c24', '#143845', '#29606c'],
+          lunaColor: '#e2fff9',
+          capas: ['#113038', '#194740', '#d7f2ee'],
+          nieblaColor: 'rgba(130, 255, 225, 0.15)',
+          luzAmbiente: 'rgba(80, 235, 195, 0.08)',
+          platBase: '#5d4033',
+          platSombra: '#362219',
+          platBorde: '#825d4c',
+          nieveColor: '#f5fffd',
+          nieveSombra: '#bfe3dd',
+          bufandaAlce: '#26a69a',
+          campanaAlce: '#ffe082',
+          metaTipo: 'cabaña',
+          particulas: 'aurora',
+          acento: '#64ffda'
+        },
+        {
+          id: 4,
+          nombre: '4. Cueva de Hielo',
+          cielo: ['#060e21', '#0e254a', '#1b4d80'],
+          lunaColor: '#9bf6ff',
+          capas: ['#0b1e3b', '#143863', '#94d8ff'],
+          nieblaColor: 'rgba(90, 225, 255, 0.18)',
+          luzAmbiente: 'rgba(64, 220, 255, 0.10)',
+          platBase: '#2793cc',
+          platSombra: '#10507a',
+          platBorde: '#8ae4ff',
+          nieveColor: '#e3f9ff',
+          nieveSombra: '#8fd3f4',
+          bufandaAlce: '#ab47bc',
+          campanaAlce: '#80deea',
+          metaTipo: 'portal',
+          particulas: 'cristales',
+          acento: '#40f0ff'
+        },
+        {
+          id: 5,
+          nombre: '5. Taller de Santa',
+          cielo: ['#260d14', '#521a20', '#85322b'],
+          lunaColor: '#ffe082',
+          capas: ['#3b161b', '#542023', '#f7e4d4'],
+          nieblaColor: 'rgba(255, 200, 120, 0.15)',
+          luzAmbiente: 'rgba(255, 175, 75, 0.09)',
+          platBase: '#8b5228',
+          platSombra: '#542d11',
+          platBorde: '#cf9342',
+          nieveColor: '#fff8ee',
+          nieveSombra: '#f0d8be',
+          bufandaAlce: '#ffca28',
+          campanaAlce: '#ff5252',
+          metaTipo: 'trineo',
+          particulas: 'chispas',
+          acento: '#ffca28'
+        }
+      ];
+
+      // Crea la geometría de cada uno de los 5 niveles:
+      // 16 regalos (80 pts) + 8 alces (24 pts) = 104 pts disponibles (máx. 40 pts en ruta alta) + 1 jefe + 2 bastones
+      function construirNivel(indice) {
+        const tema = TEMAS_NIVELES[indice];
+        const longitud = 5780;
+        const plataformas = [];
+        const regalos = [];
+        const alces = [];
+        const bastones = [];
+        const decoraciones = [];
+
+        function agregarPlataforma(x, y, w, h, esSuelo = false, esParedAlta = false) {
+          plataformas.push({ x, y, w, h, esSuelo, esParedAlta });
+        }
+
+        const coloresRegalo = [
+          { caja: '#e53935', cinta: '#ffd54f' },
+          { caja: '#2e7d32', cinta: '#ff5252' },
+          { caja: '#1e88e5', cinta: '#fff176' },
+          { caja: '#8e24aa', cinta: '#80deea' },
+          { caja: '#fb8c00', cinta: '#ffffff' }
+        ];
+        let contadorRegalo = 0;
+        function agregarRegalo(x, y) {
+          const paleta = coloresRegalo[contadorRegalo % coloresRegalo.length];
+          regalos.push({
+            x,
+            y,
+            baseY: y,
+            w: 36,
+            h: 36,
+            recogido: false,
+            fase: contadorRegalo * 0.65,
+            caja: paleta.caja,
+            cinta: paleta.cinta
+          });
+          contadorRegalo++;
+        }
+
+        function agregarAlce(x, yBase, minX, maxX, velocidad, tipo = 'normal') {
+          alces.push({
+            x,
+            y: yBase - 52,
+            baseY: yBase - 52,
+            w: 58,
+            h: 52,
+            vx: velocidad,
+            vy: 0,
+            minX,
+            maxX,
+            tipo, // 'normal', 'saltarin' o 'volador'
+            vivo: true,
+            faseCamino: Math.random() * Math.PI * 2,
+            saltoTimer: 1.0 + Math.random() * 1.4,
+            enSuelo: tipo !== 'volador',
+            dir: velocidad >= 0 ? 1 : -1,
+            bufandaLag: 0
+          });
+        }
+
+        // Segmentos de suelo con huecos cómodos y arena amplia para el jefe al final
+        const segmentosSuelo = [
+          { x: 0, w: 740 },
+          { x: 870, w: 660 },
+          { x: 1665, w: 720 },
+          { x: 2520, w: 800 }, // Zona del punto de control
+          { x: 3455, w: 760 },
+          { x: 4350, w: 1430 } // Entrada al jefe + arena (4620..5690) + meta
+        ];
+
+        segmentosSuelo.forEach((seg) => {
+          agregarPlataforma(seg.x, ALTURA_SUELO, seg.w, 150, true, false);
+        });
+
+        // Plataformas altas: todas garantizan >= 152 px de espacio libre debajo (>= 3x altura de Chispa)
+        // y nunca se solapan horizontalmente para mantener salida libre por ambos lados
+        const plataformasAltas = [
+          // Nivel 1: Montaña Nevada
+          [
+            { x: 240, y: 432, w: 190 }, { x: 485, y: 308, w: 185, paredFin: true },
+            { x: 960, y: 432, w: 195 }, { x: 1210, y: 308, w: 190 },
+            { x: 1750, y: 432, w: 195 }, { x: 2010, y: 308, w: 190, paredFin: true },
+            { x: 2640, y: 432, w: 185 }, { x: 3020, y: 432, w: 195 },
+            { x: 3560, y: 432, w: 200 }, { x: 3825, y: 308, w: 195, paredFin: true }
+          ],
+          // Nivel 2: Pueblo Navideño
+          [
+            { x: 230, y: 432, w: 195 }, { x: 480, y: 308, w: 180, paredFin: true },
+            { x: 950, y: 432, w: 195 }, { x: 1205, y: 308, w: 195 },
+            { x: 1740, y: 432, w: 190 }, { x: 1995, y: 308, w: 195, paredFin: true },
+            { x: 2630, y: 432, w: 190 }, { x: 3010, y: 432, w: 190 },
+            { x: 3550, y: 432, w: 195 }, { x: 3810, y: 308, w: 200, paredFin: true }
+          ],
+          // Nivel 3: Bosque de Pinos
+          [
+            { x: 250, y: 432, w: 185 }, { x: 495, y: 308, w: 175, paredFin: true },
+            { x: 970, y: 432, w: 185 }, { x: 1215, y: 308, w: 190 },
+            { x: 1760, y: 432, w: 190 }, { x: 2015, y: 308, w: 185, paredFin: true },
+            { x: 2650, y: 432, w: 180 }, { x: 3030, y: 432, w: 185 },
+            { x: 3570, y: 432, w: 195 }, { x: 3830, y: 308, w: 190, paredFin: true }
+          ],
+          // Nivel 4: Cueva de Hielo
+          [
+            { x: 235, y: 432, w: 190 }, { x: 485, y: 308, w: 180, paredFin: true },
+            { x: 960, y: 432, w: 190 }, { x: 1210, y: 308, w: 185 },
+            { x: 1755, y: 432, w: 190 }, { x: 2010, y: 308, w: 190, paredFin: true },
+            { x: 2645, y: 432, w: 185 }, { x: 3025, y: 432, w: 185 },
+            { x: 3560, y: 432, w: 190 }, { x: 3820, y: 308, w: 195, paredFin: true }
+          ],
+          // Nivel 5: Taller de Santa
+          [
+            { x: 240, y: 432, w: 190 }, { x: 490, y: 308, w: 180, paredFin: true },
+            { x: 955, y: 432, w: 195 }, { x: 1210, y: 308, w: 190 },
+            { x: 1745, y: 432, w: 195 }, { x: 2005, y: 308, w: 190, paredFin: true },
+            { x: 2640, y: 432, w: 190 }, { x: 3015, y: 432, w: 195 },
+            { x: 3555, y: 432, w: 195 }, { x: 3815, y: 308, w: 195, paredFin: true }
+          ]
+        ][indice];
+
+        plataformasAltas.forEach((p) => {
+          agregarPlataforma(p.x, p.y, p.w, 26, false, false);
+          if (p.paredFin) {
+            // Tope encima del extremo derecho para obligar a descender hacia el suelo
+            agregarPlataforma(p.x + p.w - 28, p.y - 74, 28, 74, false, true);
+          }
+        });
+
+        // 16 regalos = 80 pts: exactamente 8 en plataformas altas (40 pts máx) y 8 en suelo/zona baja (40 pts)
+        const regalosAltos = [
+          [plataformasAltas[1].x + 52, plataformasAltas[1].y - 46],
+          [plataformasAltas[2].x + 80, plataformasAltas[2].y - 46],
+          [plataformasAltas[3].x + 76, plataformasAltas[3].y - 46],
+          [plataformasAltas[5].x + 54, plataformasAltas[5].y - 46],
+          [plataformasAltas[6].x + 74, plataformasAltas[6].y - 46],
+          [plataformasAltas[7].x + 76, plataformasAltas[7].y - 46],
+          [plataformasAltas[8].x + 80, plataformasAltas[8].y - 46],
+          [plataformasAltas[9].x + 56, plataformasAltas[9].y - 46]
+        ];
+        const regalosBajos = [
+          [320, ALTURA_SUELO - 48],
+          [600, ALTURA_SUELO - 48],
+          [1040, ALTURA_SUELO - 48],
+          [1390, ALTURA_SUELO - 48],
+          [1840, ALTURA_SUELO - 48],
+          [2240, ALTURA_SUELO - 48],
+          [3640, ALTURA_SUELO - 48],
+          [4050, ALTURA_SUELO - 48]
+        ];
+
+        regalosAltos.forEach(([rx, ry]) => agregarRegalo(rx, ry));
+        regalosBajos.forEach(([rx, ry]) => agregarRegalo(rx, ry));
+
+        // 8 alces por nivel (24 pts) con dificultad progresiva
+        const velBase = 84 + indice * 16;
+        const tiposPorNivel = [
+          ['normal', 'normal', 'normal', 'normal', 'normal', 'normal', 'normal', 'normal'],
+          ['normal', 'saltarin', 'normal', 'saltarin', 'normal', 'normal', 'saltarin', 'normal'],
+          ['normal', 'saltarin', 'volador', 'normal', 'saltarin', 'volador', 'normal', 'saltarin'],
+          ['saltarin', 'normal', 'volador', 'saltarin', 'volador', 'normal', 'volador', 'saltarin'],
+          ['saltarin', 'volador', 'saltarin', 'volador', 'saltarin', 'normal', 'volador', 'saltarin']
+        ][indice];
+
+        const patrullasAlces = [
+          [410, ALTURA_SUELO, 240, 700, velBase],
+          [990, ALTURA_SUELO, 900, 1210, -velBase * 1.05],
+          [1350, tiposPorNivel[2] === 'volador' ? 430 : ALTURA_SUELO, 1220, 1500, velBase],
+          [1850, ALTURA_SUELO, 1700, 2020, -velBase * 1.1],
+          [2200, ALTURA_SUELO, 2030, 2355, velBase * 1.05],
+          [3140, tiposPorNivel[5] === 'volador' ? 410 : ALTURA_SUELO, 2940, 3290, -velBase * 1.1],
+          [3620, tiposPorNivel[6] === 'volador' ? 420 : ALTURA_SUELO, 3490, 3820, velBase * 1.12],
+          [4020, ALTURA_SUELO, 3830, 4185, -velBase * 1.15]
+        ];
+
+        patrullasAlces.forEach(([ax, ay, minX, maxX, vel], idx) => {
+          agregarAlce(ax, ay, minX, maxX, vel, tiposPorNivel[idx]);
+        });
+
+        // 2 Power-ups de Bastón de Caramelo (uno a mitad y otro cerca de la zona del jefe)
+        bastones.push(
+          { x: 1960, y: ALTURA_SUELO - 54, baseY: ALTURA_SUELO - 54, w: 34, h: 46, recogido: false, fase: 0 },
+          { x: 4430, y: ALTURA_SUELO - 54, baseY: ALTURA_SUELO - 54, w: 34, h: 46, recogido: false, fase: 1.8 }
+        );
+
+        // Jefe único por nivel en la arena final
+        const datosJefes = [
+          { tipo: 'muneco', nombre: 'Bolañón, Muñeco Gigante', w: 96, h: 108, vel: 165 },
+          { tipo: 'cascanueces', nombre: 'Capitán Cascanueces', w: 84, h: 118, vel: 185 },
+          { tipo: 'oso', nombre: 'Ursus, Oso Polar', w: 112, h: 94, vel: 205 },
+          { tipo: 'golem', nombre: 'Criolito, Golem de Cristal', w: 98, h: 116, vel: 160 },
+          { tipo: 'robot', nombre: 'Juguetrón, Robot del Taller', w: 102, h: 118, vel: 195 }
+        ][indice];
+
+        const jefe = {
+          tipo: datosJefes.tipo,
+          nombre: datosJefes.nombre,
+          x: 5220,
+          y: ALTURA_SUELO - datosJefes.h,
+          w: datosJefes.w,
+          h: datosJefes.h,
+          vx: -datosJefes.vel * 0.45,
+          vy: 0,
+          velBase: datosJefes.vel,
+          dir: -1,
+          vidas: 5,
+          vidasMax: 5,
+          activado: false,
+          derrotado: false,
+          arenaMinX: 4620,
+          arenaMaxX: 5690,
+          estadoIA: 'patrulla', // 'patrulla' | 'telegrafo' | 'ataque' | 'aturdido'
+          timerIA: 1.5,
+          ataqueIndice: 0,
+          faseAnim: 0,
+          avisoTimer: 0
+        };
+
+        // Decoraciones temáticas sobre el suelo (fuera de la arena para mantener visibilidad limpia en el jefe)
+        for (let dx = 140; dx < 4480; dx += 320) {
+          decoraciones.push({
+            x: dx + (dx % 3) * 18,
+            tipo: idxDecoracion(indice, dx),
+            escala: 0.85 + ((dx * 7) % 30) / 100
+          });
+        }
+
+        return {
+          tema,
+          longitud,
+          plataformas,
+          regalos,
+          alces,
+          bastones,
+          jefe,
+          proyectilesJefe: [],
+          decoraciones,
+          banderin: {
+            x: 2880,
+            y: ALTURA_SUELO - 92,
+            w: 44,
+            h: 92,
+            activado: false,
+            anim: 0
+          },
+          meta: {
+            x: 5550,
+            y: ALTURA_SUELO - 124,
+            w: 112,
+            h: 124,
+            abierta: false,
+            anim: 0
+          }
+        };
+      }
+
+      function idxDecoracion(indiceNivel, seed) {
+        if (indiceNivel === 0) return seed % 2 === 0 ? 'pino' : 'muneco';
+        if (indiceNivel === 1) return seed % 2 === 0 ? 'farol' : 'buzon';
+        if (indiceNivel === 2) return 'pino';
+        if (indiceNivel === 3) return 'cristal';
+        return seed % 2 === 0 ? 'baston' : 'engranaje';
+      }
+
+      // =========================================================================
+      // 5. PARTÍCULAS, NIEVE AMBIENTAL Y TEXTOS FLOTANTES
+      // =========================================================================
+      const particulasAmbiente = [];
+      const particulasEfecto = [];
+      const textosFlotantes = [];
+
+      function inicializarNieve() {
+        particulasAmbiente.length = 0;
+        for (let i = 0; i < 95; i++) {
+          particulasAmbiente.push({
+            x: Math.random() * ANCHO,
+            y: Math.random() * ALTO,
+            r: 2 + Math.random() * 4,
+            vy: 35 + Math.random() * 55,
+            vx: -18 + Math.random() * 36,
+            fase: Math.random() * Math.PI * 2,
+            alfa: 0.45 + Math.random() * 0.5
+          });
+        }
+      }
+
+      function emitirChispas(x, y, cantidad, colores, velMax = 210) {
+        for (let i = 0; i < cantidad; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const vel = 45 + Math.random() * velMax;
+          particulasEfecto.push({
+            x,
+            y,
+            vx: Math.cos(ang) * vel,
+            vy: Math.sin(ang) * vel - 60,
+            r: 3 + Math.random() * 4.5,
+            vida: 0.45 + Math.random() * 0.45,
+            vidaMax: 0.9,
+            color: colores[i % colores.length],
+            estrella: i % 2 === 0
+          });
+        }
+      }
+
+      function emitirPolvoNieve(x, y, cantidad = 7) {
+        for (let i = 0; i < cantidad; i++) {
+          particulasEfecto.push({
+            x: x + (Math.random() - 0.5) * 26,
+            y,
+            vx: (Math.random() - 0.5) * 120,
+            vy: -30 - Math.random() * 70,
+            r: 3 + Math.random() * 4,
+            vida: 0.35 + Math.random() * 0.25,
+            vidaMax: 0.6,
+            color: '#ffffff',
+            estrella: false
+          });
+        }
+      }
+
+      function agregarTextoFlotante(x, y, texto, color = '#ffe066') {
+        textosFlotantes.push({
+          x,
+          y,
+          texto,
+          color,
+          vida: 0.95,
+          vidaMax: 0.95
+        });
+      }
+
+      // =========================================================================
+      // 6. ESTADO PRINCIPAL DEL JUEGO Y JUGADOR (CHISPA)
+      // =========================================================================
+      function leerRecord() {
+        try {
+          const val = parseInt(localStorage.getItem(CLAVE_RECORD) || '0', 10);
+          return Number.isFinite(val) ? val : 0;
+        } catch {
+          return 0;
+        }
+      }
+
+      function guardarRecord(nuevo) {
+        try {
+          localStorage.setItem(CLAVE_RECORD, String(nuevo));
+        } catch {
+          // Ignorar si localStorage no está disponible
+        }
+      }
+
+      const jugador = {
+        x: 110,
+        y: ALTURA_SUELO - 50,
+        w: 36,
+        h: 50,
+        vx: 0,
+        vy: 0,
+        dir: 1,
+        enSuelo: false,
+        coyote: 0,
+        bufferSalto: 0,
+        invencible: 0,
+        bastonTiempo: 0,
+        bastonAvisoTimer: 0,
+        escalaX: 1,
+        escalaY: 1,
+        faseCarrera: 0,
+        inclinacion: 0,
+        respiracion: 0,
+        gorroX: 0,
+        gorroY: 0,
+        bufandaFase: 0,
+        polvoTimer: 0,
+        estelaTimer: 0,
+        respawnX: 110,
+        respawnY: ALTURA_SUELO - 50,
+        ultimoPuntoSeguro: { x: 110, y: ALTURA_SUELO - 50 },
+        tiempoAtasco: 0
+      };
+
+      const juego = {
+        estado: ESTADOS.INTRO,
+        escenaIntro: 0,
+        escenaFinal: 0,
+        nivelActual: 0,
+        nivel: null,
+        vidas: VIDAS_MAXIMAS,
+        puntosNivel: 0,
+        puntosTotales: 0,
+        record: leerRecord(),
+        camaraX: 0,
+        adelantoCamara: 65,
+        sacudida: 0,
+        tiempoGlobal: 0,
+        metaAnunciada: false,
+        transicionAlfa: 0,
+        transicionFase: 'ninguna', // 'ninguna' | 'saliendo' | 'entrando'
+        transicionAccion: null
+      };
+
+      // Ejecuta un cambio de pantalla o nivel con un fundido suave
+      function cambiarConFundido(accion) {
+        if (juego.transicionFase === 'saliendo') return;
+        juego.transicionFase = 'saliendo';
+        juego.transicionAccion = accion;
+      }
+
+      function iniciarNivel(indice, mantenerPuntosTotales = true) {
+        juego.nivelActual = indice;
+        juego.nivel = construirNivel(indice);
+        juego.puntosNivel = 0;
+        juego.vidas = VIDAS_MAXIMAS;
+        juego.metaAnunciada = false;
+        if (!mantenerPuntosTotales) {
+          juego.puntosTotales = 0;
+        }
+
+        jugador.x = 110;
+        jugador.y = ALTURA_SUELO - jugador.h;
+        jugador.vx = 0;
+        jugador.vy = 0;
+        jugador.dir = 1;
+        jugador.enSuelo = false;
+        jugador.coyote = 0;
+        jugador.bufferSalto = 0;
+        jugador.invencible = 0;
+        jugador.bastonTiempo = 0;
+        jugador.bastonAvisoTimer = 0;
+        jugador.escalaX = 1;
+        jugador.escalaY = 1;
+        jugador.inclinacion = 0;
+        jugador.gorroX = 0;
+        jugador.gorroY = 0;
+        jugador.respawnX = 110;
+        jugador.respawnY = ALTURA_SUELO - jugador.h;
+        jugador.ultimoPuntoSeguro = { x: 110, y: ALTURA_SUELO - jugador.h };
+        jugador.tiempoAtasco = 0;
+
+        juego.camaraX = 0;
+        juego.adelantoCamara = 65;
+        juego.sacudida = 0;
+        particulasEfecto.length = 0;
+        textosFlotantes.length = 0;
+      }
+
+      function avanzarIntro() {
+        cambiarConFundido(() => {
+          if (juego.escenaIntro < 3) {
+            juego.escenaIntro++;
+          } else {
+            juego.estado = ESTADOS.MENU;
+          }
+        });
+      }
+
+      function avanzarFinal() {
+        cambiarConFundido(() => {
+          if (juego.escenaFinal < 2) {
+            juego.escenaFinal++;
+          } else {
+            iniciarNivel(0, false);
+            juego.estado = ESTADOS.JUGANDO;
+          }
+        });
+      }
+
+      function manejarAccionPantalla() {
+        if (juego.estado === ESTADOS.INTRO) {
+          AudioNavidad.sonidoClic();
+          avanzarIntro();
+        } else if (juego.estado === ESTADOS.MENU) {
+          AudioNavidad.sonidoClic();
+          cambiarConFundido(() => {
+            iniciarNivel(0, false);
+            juego.estado = ESTADOS.JUGANDO;
+          });
+        } else if (juego.estado === ESTADOS.NIVEL_COMPLETADO) {
+          AudioNavidad.sonidoClic();
+          siguienteNivel();
+        } else if (juego.estado === ESTADOS.GAME_OVER) {
+          AudioNavidad.sonidoClic();
+          reintentarNivel();
+        } else if (juego.estado === ESTADOS.FINAL) {
+          AudioNavidad.sonidoClic();
+          avanzarFinal();
+        }
+      }
+
+      function siguienteNivel() {
+        cambiarConFundido(() => {
+          if (juego.nivelActual < TEMAS_NIVELES.length - 1) {
+            iniciarNivel(juego.nivelActual + 1, true);
+            juego.estado = ESTADOS.JUGANDO;
+          } else {
+            juego.escenaFinal = 0;
+            juego.estado = ESTADOS.FINAL;
+            AudioNavidad.sonidoVictoriaFinal();
+          }
+        });
+      }
+
+      function reintentarNivel() {
+        cambiarConFundido(() => {
+          juego.puntosTotales = Math.max(0, juego.puntosTotales - juego.puntosNivel);
+          iniciarNivel(juego.nivelActual, true);
+          juego.estado = ESTADOS.JUGANDO;
+        });
+      }
+
+      function actualizarRecord() {
+        if (juego.puntosTotales > juego.record) {
+          juego.record = juego.puntosTotales;
+          guardarRecord(juego.record);
+        }
+      }
+
+      function verificarMetaNivel() {
+        const nivel = juego.nivel;
+        if (!nivel) return;
+        const puedeAbrir = juego.puntosNivel >= META_PUNTOS_NIVEL && nivel.jefe.derrotado;
+        if (puedeAbrir && !nivel.meta.abierta) {
+          nivel.meta.abierta = true;
+          juego.metaAnunciada = true;
+          AudioNavidad.sonidoMetaAbierta();
+          agregarTextoFlotante(jugador.x + jugador.w / 2, jugador.y - 36, '¡Meta abierta!', '#69f0ae');
+        }
+      }
+
+      function sumarPuntos(cantidad, x, y, texto, color, cuentaParaNivel = true) {
+        if (cuentaParaNivel) {
+          juego.puntosNivel += cantidad;
+        }
+        juego.puntosTotales += cantidad;
+        actualizarRecord();
+        agregarTextoFlotante(x, y, texto, color);
+        verificarMetaNivel();
+      }
+
+      function herirJugador(porCaida = false, origenX = null) {
+        if (!porCaida && jugador.invencible > 0) return;
+
+        juego.vidas -= 1;
+        juego.sacudida = 0.32;
+        AudioNavidad.sonidoDano();
+        emitirChispas(jugador.x + jugador.w / 2, jugador.y + jugador.h / 2, 16, ['#ff5252', '#ffffff', '#ffd54f']);
+
+        if (juego.vidas <= 0) {
+          juego.vidas = 0;
+          juego.estado = ESTADOS.GAME_OVER;
+          AudioNavidad.sonidoGameOver();
+          return;
+        }
+
+        if (porCaida) {
+          // Al caer en un hueco, reaparece al instante en el último punto seguro / control
+          jugador.x = jugador.respawnX;
+          jugador.y = jugador.respawnY;
+          jugador.vx = 0;
+          jugador.vy = -120;
+        } else {
+          // Empuje hacia atrás y arriba (knockback) respecto al enemigo o golpe
+          const empujarDir = origenX !== null ? (jugador.x + jugador.w / 2 < origenX ? -1 : 1) : -jugador.dir;
+          jugador.vx = empujarDir * 270;
+          jugador.vy = -420;
+          jugador.enSuelo = false;
+        }
+
+        jugador.invencible = TIEMPO_INVENCIBILIDAD;
+        jugador.escalaX = 0.76;
+        jugador.escalaY = 1.26;
+        emitirPolvoNieve(jugador.x + jugador.w / 2, jugador.y + jugador.h, 10);
+      }
+
+      // =========================================================================
+      // 7. ACTUALIZACIÓN DE LÓGICA, FÍSICA, JEFES Y POWER-UP (DELTA TIME)
+      // =========================================================================
+      function solapan(a, b) {
+        return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+      }
+
+      function rescatarSiAtascado(nivel) {
+        for (const plat of nivel.plataformas) {
+          if (solapan(jugador, plat)) {
+            jugador.x = jugador.ultimoPuntoSeguro.x;
+            jugador.y = jugador.ultimoPuntoSeguro.y;
+            jugador.vx = 0;
+            jugador.vy = 0;
+            jugador.tiempoAtasco = 0;
+            emitirPolvoNieve(jugador.x + jugador.w / 2, jugador.y + jugador.h, 8);
+            return;
+          }
+        }
+      }
+
+      function actualizarJuego(dt) {
+        juego.tiempoGlobal += dt;
+
+        // Actualizar fundido suave entre pantallas y niveles
+        if (juego.transicionFase === 'saliendo') {
+          juego.transicionAlfa = Math.min(1, juego.transicionAlfa + dt * 4.5);
+          if (juego.transicionAlfa >= 1) {
+            if (juego.transicionAccion) {
+              const fn = juego.transicionAccion;
+              juego.transicionAccion = null;
+              fn();
+            }
+            juego.transicionFase = 'entrando';
+          }
+        } else if (juego.transicionFase === 'entrando') {
+          juego.transicionAlfa = Math.max(0, juego.transicionAlfa - dt * 4.0);
+          if (juego.transicionAlfa <= 0) {
+            juego.transicionFase = 'ninguna';
+          }
+        }
+
+        // Actualizar nieve de fondo en todas las pantallas
+        for (const copo of particulasAmbiente) {
+          copo.y += copo.vy * dt;
+          copo.x += (copo.vx + Math.sin(juego.tiempoGlobal * 1.4 + copo.fase) * 18) * dt;
+          if (copo.y > ALTO + 10) {
+            copo.y = -10;
+            copo.x = Math.random() * ANCHO;
+          }
+          if (copo.x < -15) copo.x = ANCHO + 15;
+          if (copo.x > ANCHO + 15) copo.x = -15;
+        }
+
+        // Mostrar botones táctiles únicamente durante el juego en dispositivos táctiles
+        if (entrada.esDispositivoTactil && juego.estado === ESTADOS.JUGANDO) {
+          contenedorTactil.classList.add('visible');
+        } else {
+          contenedorTactil.classList.remove('visible');
+        }
+
+        // Música de fondo suave mientras se juega
+        AudioNavidad.actualizarMusica(dt, juego.estado === ESTADOS.JUGANDO);
+
+        if (juego.estado !== ESTADOS.JUGANDO || juego.transicionFase === 'saliendo') return;
+
+        const nivel = juego.nivel;
+        actualizarEstadoControles();
+
+        // Recuperar progresivamente la deformación squash & stretch y animaciones secundarias
+        jugador.escalaX += (1 - jugador.escalaX) * Math.min(1, dt * 14);
+        jugador.escalaY += (1 - jugador.escalaY) * Math.min(1, dt * 14);
+        jugador.respiracion += dt * 3.4;
+
+        // Inclinación suave al correr y retraso secundario en gorro y bufanda
+        const objInclinacion = (jugador.vx / VELOCIDAD_MAX_X) * 0.16;
+        jugador.inclinacion += (objInclinacion - jugador.inclinacion) * Math.min(1, dt * 10);
+        const objGorroX = -jugador.vx * 0.025;
+        const objGorroY = Math.max(-6, Math.min(8, -jugador.vy * 0.012));
+        jugador.gorroX += (objGorroX - jugador.gorroX) * Math.min(1, dt * 8);
+        jugador.gorroY += (objGorroY - jugador.gorroY) * Math.min(1, dt * 9);
+        jugador.bufandaFase += dt * (4 + Math.abs(jugador.vx) * 0.03);
+
+        if (jugador.invencible > 0) {
+          jugador.invencible = Math.max(0, jugador.invencible - dt);
+        }
+        if (juego.sacudida > 0) {
+          juego.sacudida = Math.max(0, juego.sacudida - dt);
+        }
+
+        // Temporizador del Power-up Bastón de Caramelo (8s + aviso últimos 2s)
+        if (jugador.bastonTiempo > 0) {
+          jugador.bastonTiempo = Math.max(0, jugador.bastonTiempo - dt);
+          if (jugador.bastonTiempo > 0 && jugador.bastonTiempo <= 2.0) {
+            jugador.bastonAvisoTimer -= dt;
+            if (jugador.bastonAvisoTimer <= 0) {
+              jugador.bastonAvisoTimer = 0.42;
+              AudioNavidad.sonidoAvisoBaston();
+            }
+          }
+        }
+
+        // Movimiento horizontal suave
+        const acel = jugador.enSuelo ? ACELERACION_SUELO : ACELERACION_AIRE;
+        if (entrada.izquierda && !entrada.derecha) {
+          jugador.vx -= acel * dt;
+          jugador.dir = -1;
+        } else if (entrada.derecha && !entrada.izquierda) {
+          jugador.vx += acel * dt;
+          jugador.dir = 1;
+        } else {
+          const frenado = (jugador.enSuelo ? FRICCION_SUELO : FRICCION_SUELO * 0.45) * dt;
+          if (Math.abs(jugador.vx) <= frenado) {
+            jugador.vx = 0;
+          } else {
+            jugador.vx -= Math.sign(jugador.vx) * frenado;
+          }
+        }
+        const velMaxActual = jugador.bastonTiempo > 0 ? VELOCIDAD_MAX_X * 1.15 : VELOCIDAD_MAX_X;
+        jugador.vx = Math.max(-velMaxActual, Math.min(velMaxActual, jugador.vx));
+
+        // Coyote time y buffer de salto
+        if (jugador.enSuelo) {
+          jugador.coyote = TIEMPO_COYOTE;
+        } else {
+          jugador.coyote = Math.max(0, jugador.coyote - dt);
+        }
+
+        if (entrada.saltoRecienPresionado) {
+          jugador.bufferSalto = TIEMPO_BUFFER_SALTO;
+        } else {
+          jugador.bufferSalto = Math.max(0, jugador.bufferSalto - dt);
+        }
+
+        // Ejecutar salto
+        if (jugador.bufferSalto > 0 && jugador.coyote > 0) {
+          jugador.vy = VELOCIDAD_SALTO;
+          jugador.enSuelo = false;
+          jugador.coyote = 0;
+          jugador.bufferSalto = 0;
+          jugador.escalaX = 0.78;
+          jugador.escalaY = 1.24;
+          AudioNavidad.sonidoSalto();
+          emitirPolvoNieve(jugador.x + jugador.w / 2, jugador.y + jugador.h, 7);
+        }
+
+        // Salto de altura variable
+        let multGravedad = 1;
+        if (jugador.vy < 0 && !entrada.saltoMantenido) {
+          multGravedad = 2.35;
+        } else if (jugador.vy > 0) {
+          multGravedad = 1.15;
+        }
+        jugador.vy = Math.min(1080, jugador.vy + GRAVEDAD * multGravedad * dt);
+
+        // Desplazamiento y colisión horizontal
+        const xAntes = jugador.x;
+        jugador.x += jugador.vx * dt;
+
+        // Límites del mundo o de la arena del jefe durante la batalla
+        const minXJugador = (nivel.jefe.activado && !nivel.jefe.derrotado) ? nivel.jefe.arenaMinX : 10;
+        if (jugador.x < minXJugador) {
+          jugador.x = minXJugador;
+          jugador.vx = 0;
+        }
+        if (jugador.x + jugador.w > nivel.longitud - 10) {
+          jugador.x = nivel.longitud - 10 - jugador.w;
+          jugador.vx = 0;
+        }
+
+        let tocoPared = false;
+        for (const plat of nivel.plataformas) {
+          if (solapan(jugador, plat)) {
+            tocoPared = true;
+            if (jugador.vx > 0) {
+              jugador.x = plat.x - jugador.w;
+              jugador.vx = 0;
+            } else if (jugador.vx < 0) {
+              jugador.x = plat.x + plat.w;
+              jugador.vx = 0;
+            }
+          }
+        }
+
+        // Desplazamiento y colisión vertical
+        const estabaEnSuelo = jugador.enSuelo;
+        const vyAntes = jugador.vy;
+        jugador.y += jugador.vy * dt;
+        jugador.enSuelo = false;
+
+        for (const plat of nivel.plataformas) {
+          if (solapan(jugador, plat)) {
+            if (jugador.vy >= 0) {
+              jugador.y = plat.y - jugador.h;
+              jugador.vy = 0;
+              jugador.enSuelo = true;
+              if (!estabaEnSuelo && vyAntes > 210) {
+                jugador.escalaX = 1.26;
+                jugador.escalaY = 0.76;
+                emitirPolvoNieve(jugador.x + jugador.w / 2, jugador.y + jugador.h, 8);
+              }
+              // Guardar punto seguro si está bien apoyado sobre el suelo
+              if (plat.esSuelo && jugador.x > plat.x + 36 && jugador.x + jugador.w < plat.x + plat.w - 36) {
+                jugador.ultimoPuntoSeguro = { x: jugador.x, y: jugador.y };
+              }
+            } else if (jugador.vy < 0) {
+              jugador.y = plat.y + plat.h;
+              jugador.vy = 0;
+            }
+          }
+        }
+
+        // Sistema anti-atasco: libera automáticamente si queda encajado
+        if (tocoPared && Math.abs(jugador.x - xAntes) < 0.5 && (entrada.izquierda || entrada.derecha) && !jugador.enSuelo) {
+          jugador.tiempoAtasco += dt;
+          if (jugador.tiempoAtasco > 0.55) {
+            jugador.x = jugador.ultimoPuntoSeguro.x;
+            jugador.y = jugador.ultimoPuntoSeguro.y;
+            jugador.vx = 0;
+            jugador.vy = 0;
+            jugador.tiempoAtasco = 0;
+            emitirPolvoNieve(jugador.x + jugador.w / 2, jugador.y + jugador.h, 8);
+          }
+        } else {
+          jugador.tiempoAtasco = 0;
+        }
+        rescatarSiAtascado(nivel);
+
+        // Animación de carrera + polvo de nieve al correr + estela brillante
+        if (jugador.enSuelo && Math.abs(jugador.vx) > 25) {
+          jugador.faseCarrera += dt * (Math.abs(jugador.vx) / 32);
+          jugador.polvoTimer -= dt;
+          if (jugador.polvoTimer <= 0 && Math.abs(jugador.vx) > 150) {
+            jugador.polvoTimer = 0.14;
+            emitirPolvoNieve(jugador.x + jugador.w / 2 - jugador.dir * 10, jugador.y + jugador.h - 2, 2);
+          }
+        } else {
+          jugador.faseCarrera = 0;
+        }
+
+        // Estela brillante al moverse rápido o con el Bastón de Caramelo activo
+        if (jugador.bastonTiempo > 0 || Math.abs(jugador.vx) > 280 || jugador.vy < -320) {
+          jugador.estelaTimer -= dt;
+          if (jugador.estelaTimer <= 0) {
+            jugador.estelaTimer = jugador.bastonTiempo > 0 ? 0.045 : 0.11;
+            const colsEstela = jugador.bastonTiempo > 0
+              ? ['#ff5252', '#ffca28', '#69f0ae', '#40c4ff', '#e040fb']
+              : ['#ffffff', '#bde8ff', '#fff59d'];
+            emitirChispas(jugador.x + jugador.w / 2, jugador.y + jugador.h * 0.55, 1, colsEstela, 65);
+          }
+        }
+
+        // Caída por hueco
+        if (jugador.y > ALTO + 80) {
+          herirJugador(true);
+          return;
+        }
+
+        // Recoger regalos (+5 pts)
+        for (const reg of nivel.regalos) {
+          if (reg.recogido) continue;
+          if (solapan(jugador, reg)) {
+            reg.recogido = true;
+            AudioNavidad.sonidoRegalo();
+            sumarPuntos(PUNTOS_REGALO, reg.x + reg.w / 2, reg.y - 10, '+5', '#ffe066', true);
+            emitirChispas(reg.x + reg.w / 2, reg.y + reg.h / 2, 16, [reg.caja, reg.cinta, '#ffffff', '#ffe066']);
+          }
+        }
+
+        // Recoger Bastón de Caramelo (8s invencibilidad arcoíris)
+        for (const baston of nivel.bastones) {
+          if (baston.recogido) continue;
+          if (solapan(jugador, baston)) {
+            baston.recogido = true;
+            jugador.bastonTiempo = DURACION_BASTON;
+            jugador.bastonAvisoTimer = 0.4;
+            AudioNavidad.sonidoBaston();
+            agregarTextoFlotante(baston.x + baston.w / 2, baston.y - 12, '¡Bastón Mágico!', '#ff80ab');
+            emitirChispas(baston.x + baston.w / 2, baston.y + baston.h / 2, 24, ['#ff5252', '#ffffff', '#ffca28', '#69f0ae', '#40c4ff']);
+          }
+        }
+
+        // Patrulla de alces (normales, saltarines y voladores)
+        for (const alce of nivel.alces) {
+          if (!alce.vivo) continue;
+
+          alce.x += alce.vx * dt;
+          if (alce.x <= alce.minX) {
+            alce.x = alce.minX;
+            alce.vx = Math.abs(alce.vx);
+          } else if (alce.x + alce.w >= alce.maxX) {
+            alce.x = alce.maxX - alce.w;
+            alce.vx = -Math.abs(alce.vx);
+          }
+          alce.dir = alce.vx >= 0 ? 1 : -1;
+          alce.faseCamino += dt * (Math.abs(alce.vx) * 0.085);
+          alce.bufandaLag += (Math.sin(juego.tiempoGlobal * 8 + alce.x * 0.02) - alce.bufandaLag) * Math.min(1, dt * 8);
+
+          if (alce.tipo === 'volador') {
+            alce.y = alce.baseY + Math.sin(juego.tiempoGlobal * 2.8 + alce.x * 0.015) * 42;
+          } else if (alce.tipo === 'saltarin') {
+            if (alce.enSuelo) {
+              alce.saltoTimer -= dt;
+              if (alce.saltoTimer <= 0) {
+                alce.vy = -450;
+                alce.enSuelo = false;
+                alce.saltoTimer = 1.4 + Math.random() * 1.1;
+              }
+            } else {
+              alce.vy += GRAVEDAD * 0.85 * dt;
+              alce.y += alce.vy * dt;
+              if (alce.y >= alce.baseY) {
+                alce.y = alce.baseY;
+                alce.vy = 0;
+                alce.enSuelo = true;
+              }
+            }
+          }
+
+          if (solapan(jugador, alce)) {
+            const piesJugador = jugador.y + jugador.h;
+            const cayendoSobreAlce = jugador.vy > 0 && piesJugador - jugador.vy * dt <= alce.y + 24;
+
+            if (jugador.bastonTiempo > 0 || cayendoSobreAlce) {
+              alce.vivo = false;
+              if (cayendoSobreAlce && jugador.bastonTiempo <= 0) {
+                jugador.vy = -590;
+                jugador.escalaX = 0.84;
+                jugador.escalaY = 1.2;
+              }
+              juego.sacudida = 0.12;
+              AudioNavidad.sonidoAlce();
+              sumarPuntos(PUNTOS_ALCE, alce.x + alce.w / 2, alce.y - 8, '+3', '#76ff03', true);
+              emitirChispas(alce.x + alce.w / 2, alce.y + alce.h / 2, 18, [nivel.tema.bufandaAlce, '#ffffff', '#ffd54f']);
+            } else {
+              herirJugador(false, alce.x + alce.w / 2);
+            }
+          }
+        }
+
+        // Actualización del Jefe Final y sus proyectiles
+        actualizarJefe(dt, nivel);
+
+        // Punto de control (banderín)
+        const banderin = nivel.banderin;
+        if (!banderin.activado && solapan(jugador, banderin)) {
+          banderin.activado = true;
+          jugador.respawnX = banderin.x;
+          jugador.respawnY = ALTURA_SUELO - jugador.h;
+          AudioNavidad.sonidoBanderin();
+          agregarTextoFlotante(banderin.x + 22, banderin.y - 14, '¡Punto de control!', '#80d8ff');
+          emitirChispas(banderin.x + 22, banderin.y + 20, 18, ['#ff5252', '#ffd54f', '#ffffff']);
+        }
+        if (banderin.activado && banderin.anim < 1) {
+          banderin.anim = Math.min(1, banderin.anim + dt * 3);
+        }
+
+        // Meta final: requiere 90 puntos Y derrotar al jefe
+        const meta = nivel.meta;
+        verificarMetaNivel();
+        if (meta.abierta) {
+          meta.anim = Math.min(1, meta.anim + dt * 2.5);
+        }
+        if (solapan(jugador, meta) && meta.abierta) {
+          AudioNavidad.sonidoNivelCompletado();
+          if (juego.nivelActual === TEMAS_NIVELES.length - 1) {
+            cambiarConFundido(() => {
+              juego.escenaFinal = 0;
+              juego.estado = ESTADOS.FINAL;
+              AudioNavidad.sonidoVictoriaFinal();
+            });
+          } else {
+            cambiarConFundido(() => {
+              juego.estado = ESTADOS.NIVEL_COMPLETADO;
+            });
+          }
+          return;
+        }
+
+        // Cámara con suavizado (lerp) y adelanto gradual en la dirección de movimiento
+        const adelantoObjetivo = Math.abs(jugador.vx) > 20 ? Math.sign(jugador.vx) * 90 : jugador.dir * 55;
+        juego.adelantoCamara += (adelantoObjetivo - juego.adelantoCamara) * Math.min(1, dt * 4.2);
+        const objetivoCamara = jugador.x + jugador.w / 2 - ANCHO * 0.42 + juego.adelantoCamara;
+        const maxCamara = Math.max(0, nivel.longitud - ANCHO);
+        const camaraAcotada = Math.max(0, Math.min(maxCamara, objetivoCamara));
+        juego.camaraX += (camaraAcotada - juego.camaraX) * (1 - Math.exp(-7.5 * dt));
+
+        // Partículas de efectos y textos flotantes
+        for (let i = particulasEfecto.length - 1; i >= 0; i--) {
+          const p = particulasEfecto[i];
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.vy += (p.gravedad !== undefined ? p.gravedad : 320) * dt;
+          p.vida -= dt;
+          if (p.vida <= 0) particulasEfecto.splice(i, 1);
+        }
+
+        for (let i = textosFlotantes.length - 1; i >= 0; i--) {
+          const t = textosFlotantes[i];
+          t.y -= 48 * dt;
+          t.vida -= dt;
+          if (t.vida <= 0) textosFlotantes.splice(i, 1);
+        }
+      }
+
+      function actualizarJefe(dt, nivel) {
+        const jefe = nivel.jefe;
+        if (!jefe) return;
+
+        // Activar jefe al entrar en su arena
+        if (!jefe.activado && !jefe.derrotado && jugador.x >= jefe.arenaMinX + 40) {
+          jefe.activado = true;
+          jefe.avisoTimer = 2.4;
+          AudioNavidad.sonidoAlertaJefe();
+        }
+        if (jefe.avisoTimer > 0) {
+          jefe.avisoTimer = Math.max(0, jefe.avisoTimer - dt);
+        }
+
+        // Actualizar proyectiles del jefe (carámbanos, ondas, engranajes)
+        for (let i = nivel.proyectilesJefe.length - 1; i >= 0; i--) {
+          const pr = nivel.proyectilesJefe[i];
+          pr.x += pr.vx * dt;
+          pr.y += pr.vy * dt;
+          pr.vy += (pr.gravedad || 0) * dt;
+          pr.rot = (pr.rot || 0) + dt * 7;
+
+          if (solapan(jugador, pr)) {
+            // El ataque especial del jefe hace daño aunque el bastón esté activo
+            herirJugador(false, pr.x + pr.w / 2);
+            emitirChispas(pr.x + pr.w / 2, pr.y + pr.h / 2, 10, ['#80deea', '#ffffff', '#ffd54f']);
+            nivel.proyectilesJefe.splice(i, 1);
+            continue;
+          }
+
+          if (pr.y + pr.h >= ALTURA_SUELO || pr.x < jefe.arenaMinX - 60 || pr.x > jefe.arenaMaxX + 60) {
+            emitirPolvoNieve(pr.x + pr.w / 2, ALTURA_SUELO - 4, 5);
+            nivel.proyectilesJefe.splice(i, 1);
+          }
+        }
+
+        if (!jefe.activado || jefe.derrotado) return;
+
+        const factorFuria = 1 + (jefe.vidasMax - jefe.vidas) * 0.14;
+        jefe.faseAnim += dt * (jefe.estadoIA === 'ataque' ? 12 : 5) * factorFuria;
+
+        // Máquina de estados del jefe con ataques telegrafiados
+        if (jefe.estadoIA === 'aturdido') {
+          jefe.timerIA -= dt;
+          jefe.y = Math.min(ALTURA_SUELO - jefe.h, jefe.y + GRAVEDAD * dt);
+          if (jefe.timerIA <= 0) {
+            jefe.estadoIA = 'patrulla';
+            jefe.timerIA = 1.0 / factorFuria;
+          }
+        } else if (jefe.estadoIA === 'patrulla') {
+          const velPat = jefe.velBase * 0.45 * factorFuria;
+          jefe.dir = jugador.x + jugador.w / 2 < jefe.x + jefe.w / 2 ? -1 : 1;
+          jefe.x += jefe.dir * velPat * dt;
+          jefe.timerIA -= dt;
+
+          if (jefe.timerIA <= 0) {
+            jefe.estadoIA = 'telegrafo';
+            jefe.timerIA = 0.72; // Aviso claro antes del ataque
+            jefe.dir = jugador.x + jugador.w / 2 < jefe.x + jefe.w / 2 ? -1 : 1;
+          }
+        } else if (jefe.estadoIA === 'telegrafo') {
+          jefe.timerIA -= dt;
+          if (jefe.timerIA <= 0) {
+            jefe.estadoIA = 'ataque';
+            jefe.ataqueIndice = (jefe.ataqueIndice + 1) % 2;
+            if (jefe.tipo === 'muneco') {
+              jefe.vx = jefe.dir * jefe.velBase * 1.45 * factorFuria;
+              jefe.timerIA = 1.45;
+            } else if (jefe.tipo === 'cascanueces') {
+              jefe.vy = -560;
+              jefe.vx = jefe.dir * jefe.velBase * 1.15 * factorFuria;
+              jefe.timerIA = 1.25;
+            } else if (jefe.tipo === 'oso') {
+              jefe.vx = jefe.dir * jefe.velBase * 1.75 * factorFuria;
+              jefe.timerIA = 1.2;
+            } else if (jefe.tipo === 'golem') {
+              // Lanza 3 carámbanos en arco hacia Chispa
+              for (let k = -1; k <= 1; k++) {
+                nivel.proyectilesJefe.push({
+                  x: jefe.x + jefe.w / 2 - 12,
+                  y: jefe.y + 20,
+                  w: 24,
+                  h: 24,
+                  vx: jefe.dir * (250 + k * 75),
+                  vy: -430 - k * 55,
+                  gravedad: 980,
+                  tipo: 'carambano'
+                });
+              }
+              jefe.timerIA = 0.9;
+            } else if (jefe.tipo === 'robot') {
+              if (jefe.ataqueIndice === 0) {
+                // Ataque 1: Embestida propulsada
+                jefe.vx = jefe.dir * jefe.velBase * 1.75 * factorFuria;
+                jefe.timerIA = 1.15;
+              } else {
+                // Ataque 2: Lanza engranajes festivos en arco
+                for (let k = 0; k < 3; k++) {
+                  nivel.proyectilesJefe.push({
+                    x: jefe.x + jefe.w / 2 - 13,
+                    y: jefe.y + 18,
+                    w: 26,
+                    h: 26,
+                    vx: jefe.dir * (210 + k * 95),
+                    vy: -520 - k * 40,
+                    gravedad: 1050,
+                    tipo: 'engranaje'
+                  });
+                }
+                jefe.timerIA = 1.0;
+              }
+            }
+          }
+        } else if (jefe.estadoIA === 'ataque') {
+          jefe.timerIA -= dt;
+          if (jefe.tipo === 'muneco' || jefe.tipo === 'oso' || (jefe.tipo === 'robot' && jefe.ataqueIndice === 0)) {
+            jefe.x += jefe.vx * dt;
+            if (jefe.x <= jefe.arenaMinX) {
+              jefe.x = jefe.arenaMinX;
+              jefe.vx = Math.abs(jefe.vx);
+              jefe.dir = 1;
+            } else if (jefe.x + jefe.w >= jefe.arenaMaxX) {
+              jefe.x = jefe.arenaMaxX - jefe.w;
+              jefe.vx = -Math.abs(jefe.vx);
+              jefe.dir = -1;
+            }
+          } else if (jefe.tipo === 'cascanueces') {
+            jefe.x += jefe.vx * dt;
+            jefe.vy += GRAVEDAD * 0.85 * dt;
+            jefe.y += jefe.vy * dt;
+            if (jefe.y >= ALTURA_SUELO - jefe.h) {
+              jefe.y = ALTURA_SUELO - jefe.h;
+              jefe.vy = 0;
+              juego.sacudida = 0.14;
+              emitirPolvoNieve(jefe.x + jefe.w / 2, ALTURA_SUELO, 10);
+              // Onda de choque baja al caer pesado
+              nivel.proyectilesJefe.push(
+                { x: jefe.x - 10, y: ALTURA_SUELO - 22, w: 22, h: 22, vx: -280, vy: 0, gravedad: 0, tipo: 'onda' },
+                { x: jefe.x + jefe.w - 12, y: ALTURA_SUELO - 22, w: 22, h: 22, vx: 280, vy: 0, gravedad: 0, tipo: 'onda' }
+              );
+              jefe.timerIA = 0;
+            }
+          }
+
+          if (jefe.timerIA <= 0) {
+            jefe.estadoIA = 'patrulla';
+            jefe.timerIA = Math.max(0.75, 1.45 / factorFuria);
+          }
+        }
+
+        // Mantener dentro de la arena
+        jefe.x = Math.max(jefe.arenaMinX, Math.min(jefe.arenaMaxX - jefe.w, jefe.x));
+
+        // Colisión entre Chispa y el Jefe
+        if (solapan(jugador, jefe)) {
+          const piesJugador = jugador.y + jugador.h;
+          const cayendoEncima = jugador.vy > 0 && piesJugador - jugador.vy * dt <= jefe.y + 34;
+
+          if (cayendoEncima) {
+            jugador.vy = -640;
+            jugador.escalaX = 0.82;
+            jugador.escalaY = 1.22;
+
+            if (jefe.estadoIA !== 'aturdido') {
+              jefe.vidas -= 1;
+              juego.sacudida = 0.25;
+              AudioNavidad.sonidoGolpeJefe();
+              emitirChispas(jefe.x + jefe.w / 2, jefe.y + 18, 22, ['#ffd54f', '#ffffff', '#ff5252']);
+
+              if (jefe.vidas <= 0) {
+                jefe.derrotado = true;
+                jefe.vidas = 0;
+                nivel.proyectilesJefe.length = 0;
+                juego.sacudida = 0.38;
+                AudioNavidad.sonidoJefeDerrotado();
+                // +10 puntos extra que cuentan para el total, NO para los 90 del nivel
+                sumarPuntos(PUNTOS_JEFE, jefe.x + jefe.w / 2, jefe.y - 20, '+10 ¡Jefe vencido!', '#ffd54f', false);
+                // Explosión de regalos decorativos y confeti
+                emitirChispas(jefe.x + jefe.w / 2, jefe.y + jefe.h / 2, 46, ['#ff5252', '#69f0ae', '#ffd54f', '#40c4ff', '#e040fb', '#ffffff'], 340);
+                for (let g = 0; g < 10; g++) {
+                  particulasEfecto.push({
+                    x: jefe.x + jefe.w / 2,
+                    y: jefe.y + jefe.h / 2,
+                    vx: (Math.random() - 0.5) * 380,
+                    vy: -200 - Math.random() * 280,
+                    r: 8,
+                    vida: 1.3,
+                    vidaMax: 1.3,
+                    color: ['#e53935', '#2e7d32', '#1e88e5', '#ffd54f'][g % 4],
+                    estrella: false,
+                    esRegalito: true
+                  });
+                }
+              } else {
+                jefe.estadoIA = 'aturdido';
+                jefe.timerIA = 1.15;
+                agregarTextoFlotante(jefe.x + jefe.w / 2, jefe.y - 12, '¡Pisotón!', '#80d8ff');
+              }
+            }
+          } else if (jefe.estadoIA !== 'aturdido') {
+            // El bastón evita el daño por contacto normal, pero NO el ataque especial del jefe
+            if (jefe.estadoIA === 'ataque' || jugador.bastonTiempo <= 0) {
+              herirJugador(false, jefe.x + jefe.w / 2);
+            }
+          }
+        }
+      }
+
+      // =========================================================================
+      // 8. FUNCIONES AUXILIARES DE DIBUJO CARTOON
+      // =========================================================================
+      function trazarRectRedondeado(x, y, w, h, r) {
+        const rad = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + rad, y);
+        ctx.lineTo(x + w - rad, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+        ctx.lineTo(x + w, y + h - rad);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+        ctx.lineTo(x + rad, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+        ctx.lineTo(x, y + rad);
+        ctx.quadraticCurveTo(x, y, x + rad, y);
+        ctx.closePath();
+      }
+
+      function dibujarEstrella(cx, cy, puntas, radioExt, radioInt, color) {
+        ctx.save();
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        for (let i = 0; i < puntas * 2; i++) {
+          const r = i % 2 === 0 ? radioExt : radioInt;
+          const a = (i * Math.PI) / puntas - Math.PI / 2;
+          const px = cx + Math.cos(a) * r;
+          const py = cy + Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function dibujarCorazon(cx, cy, tam, lleno = true) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.beginPath();
+        ctx.moveTo(0, tam * 0.35);
+        ctx.bezierCurveTo(-tam * 0.1, -tam * 0.15, -tam * 0.65, -tam * 0.15, -tam * 0.65, tam * 0.25);
+        ctx.bezierCurveTo(-tam * 0.65, tam * 0.6, -tam * 0.2, tam * 0.82, 0, tam * 1.0);
+        ctx.bezierCurveTo(tam * 0.2, tam * 0.82, tam * 0.65, tam * 0.6, tam * 0.65, tam * 0.25);
+        ctx.bezierCurveTo(tam * 0.65, -tam * 0.15, tam * 0.1, -tam * 0.15, 0, tam * 0.35);
+        ctx.closePath();
+
+        if (lleno) {
+          const grad = ctx.createLinearGradient(0, -tam * 0.1, 0, tam);
+          grad.addColorStop(0, '#ff6b81');
+          grad.addColorStop(1, '#d50000');
+          ctx.fillStyle = grad;
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.45)';
+          ctx.beginPath();
+          ctx.ellipse(-tam * 0.25, tam * 0.22, tam * 0.12, tam * 0.08, -0.4, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = 'rgba(255,255,255,0.16)';
+          ctx.fill();
+        }
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = lleno ? '#ffffff' : 'rgba(255,255,255,0.35)';
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Dibuja a Chispa con animación por partes, movimiento secundario, sombra y brillo arcoíris
+      function dibujarChispa(cx, cy, escalaX = 1, escalaY = 1, dir = 1, faseCarrera = 0, enAire = false, sonrisa = true, extra = null) {
+        const inclinacion = extra ? extra.inclinacion : 0;
+        const respiracion = extra ? Math.sin(extra.respiracion) * 1.4 : Math.sin(juego.tiempoGlobal * 3.2) * 1.1;
+        const gorroX = extra ? extra.gorroX : 0;
+        const gorroY = extra ? extra.gorroY : 0;
+        const bufandaFase = extra ? extra.bufandaFase : juego.tiempoGlobal * 4;
+        const alturaSuelo = extra ? Math.max(0, extra.alturaSuelo) : 0;
+        const bastonTiempo = extra ? extra.bastonTiempo : 0;
+
+        // Sombra proyectada en el suelo (se achica al saltar más alto)
+        const factorSombra = Math.max(0.35, 1 - alturaSuelo / 260);
+        ctx.save();
+        ctx.fillStyle = `rgba(10, 18, 38, ${0.28 * factorSombra})`;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy + alturaSuelo, 20 * factorSombra, 5.5 * factorSombra, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Aura arcoíris del Bastón de Caramelo (parpadea los últimos 2 segundos)
+        if (bastonTiempo > 0) {
+          const parpadeo = bastonTiempo > 2.0 || Math.floor(bastonTiempo * 10) % 2 === 0;
+          if (parpadeo) {
+            const hue = (juego.tiempoGlobal * 360) % 360;
+            ctx.save();
+            const gArco = ctx.createRadialGradient(cx, cy - 28, 6, cx, cy - 28, 44);
+            gArco.addColorStop(0, `hsla(${hue}, 100%, 65%, 0.58)`);
+            gArco.addColorStop(0.55, `hsla(${(hue + 110) % 360}, 100%, 60%, 0.28)`);
+            gArco.addColorStop(1, 'rgba(255, 255, 255, 0)');
+            ctx.fillStyle = gArco;
+            ctx.beginPath();
+            ctx.arc(cx, cy - 28, 44, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(dir * escalaX * 0.88, escalaY * 0.88);
+        ctx.rotate(inclinacion * dir);
+
+        const paso = Math.sin(faseCarrera);
+        const pasoB = Math.sin(faseCarrera + Math.PI);
+
+        // Bufanda flotante con movimiento secundario retrasado
+        ctx.save();
+        ctx.translate(-9, -36 + respiracion * 0.5);
+        const ondaBufanda = Math.sin(bufandaFase) * 4.5 + gorroY * 0.8;
+        ctx.fillStyle = '#2e7d32';
+        ctx.strokeStyle = '#1b471e';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(-12 + gorroX, -2 + ondaBufanda, -22 + gorroX * 1.4, 6 + ondaBufanda);
+        ctx.quadraticCurveTo(-15 + gorroX, 13 + ondaBufanda, -2, 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        // Piernas y botas puntiagudas navideñas
+        const angPiernaA = enAire ? -0.38 : paso * 0.5;
+        const angPiernaB = enAire ? 0.38 : pasoB * 0.5;
+
+        [angPiernaB, angPiernaA].forEach((ang, idx) => {
+          ctx.save();
+          ctx.translate(idx === 0 ? -5 : 5, -18);
+          ctx.rotate(ang);
+          ctx.fillStyle = '#2e7d32';
+          trazarRectRedondeado(-5, 0, 10, 12, 4);
+          ctx.fill();
+          ctx.fillStyle = '#b71c1c';
+          trazarRectRedondeado(-6, 9, 16, 9, 4);
+          ctx.fill();
+          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = '#6d1010';
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(10, 12, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          trazarRectRedondeado(-6, 7, 12, 4, 2);
+          ctx.fill();
+          ctx.restore();
+        });
+
+        // Brazo trasero
+        ctx.save();
+        ctx.translate(-8, -36 + respiracion * 0.5);
+        ctx.rotate(enAire ? -0.85 : -paso * 0.55);
+        ctx.fillStyle = '#c62828';
+        trazarRectRedondeado(-4, 0, 8, 15, 4);
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = '#751010';
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(0, 15, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Torso con respiración suave y contorno limpio
+        ctx.save();
+        ctx.translate(0, respiracion * 0.5);
+        const gradTraje = ctx.createLinearGradient(0, -42, 0, -16);
+        gradTraje.addColorStop(0, '#ff5252');
+        gradTraje.addColorStop(1, '#c62828');
+        ctx.fillStyle = gradTraje;
+        trazarRectRedondeado(-14, -41, 28, 25, 10);
+        ctx.fill();
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = '#6f1111';
+        ctx.stroke();
+
+        // Cuello blanco, borde inferior y cinturón dorado
+        ctx.fillStyle = '#ffffff';
+        trazarRectRedondeado(-15, -20, 30, 6, 3);
+        ctx.fill();
+        trazarRectRedondeado(-12, -43, 24, 6, 3);
+        ctx.fill();
+
+        ctx.fillStyle = '#263238';
+        ctx.fillRect(-14, -27, 28, 5);
+        ctx.fillStyle = '#ffd54f';
+        trazarRectRedondeado(-2, -28.5, 9, 8, 2);
+        ctx.fill();
+        ctx.fillStyle = '#263238';
+        ctx.fillRect(1, -26.5, 3, 4);
+        ctx.restore();
+
+        // Brazo delantero
+        ctx.save();
+        ctx.translate(6, -36 + respiracion * 0.5);
+        ctx.rotate(enAire ? -1.15 : paso * 0.6);
+        ctx.fillStyle = '#e53935';
+        trazarRectRedondeado(-4, 0, 8, 15, 4);
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = '#751010';
+        ctx.stroke();
+        ctx.fillStyle = '#ffe0b2';
+        ctx.beginPath();
+        ctx.arc(0, 16, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Cabeza simpática y expresiva
+        ctx.save();
+        ctx.translate(0, -51 + respiracion * 0.8);
+
+        // Orejas puntiagudas de elfo
+        ctx.fillStyle = '#ffcf9e';
+        ctx.strokeStyle = '#a86b3e';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-12, -2);
+        ctx.quadraticCurveTo(-24, -10, -21, 3);
+        ctx.quadraticCurveTo(-15, 6, -11, 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(11, -3);
+        ctx.quadraticCurveTo(23, -11, 20, 2);
+        ctx.quadraticCurveTo(15, 5, 11, 3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Cara redondeada con degradado suave
+        const gradCara = ctx.createRadialGradient(-2, -4, 3, 0, 0, 16);
+        gradCara.addColorStop(0, '#ffebd4');
+        gradCara.addColorStop(1, '#f7c89b');
+        ctx.fillStyle = gradCara;
+        ctx.beginPath();
+        ctx.arc(0, 0, 14.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#a86b3e';
+        ctx.stroke();
+
+        // Mejillas rosadas
+        ctx.fillStyle = 'rgba(255, 105, 135, 0.48)';
+        ctx.beginPath();
+        ctx.ellipse(-5, 4, 3.6, 2.3, 0, 0, Math.PI * 2);
+        ctx.ellipse(9, 4, 3.2, 2.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Ojos grandes y chispeantes
+        ctx.fillStyle = '#1b263b';
+        ctx.beginPath();
+        ctx.ellipse(1, -2, 2.4, 3.2, 0, 0, Math.PI * 2);
+        ctx.ellipse(9, -2, 2.2, 3.1, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(1.7, -3.2, 1.05, 0, Math.PI * 2);
+        ctx.arc(9.7, -3.2, 0.95, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Sonrisa traviesa
+        ctx.strokeStyle = '#8d4e32';
+        ctx.lineWidth = 1.9;
+        ctx.beginPath();
+        if (sonrisa) {
+          ctx.arc(5, 3, 4.2, 0.15, Math.PI - 0.15);
+        } else {
+          ctx.arc(5, 7, 3.5, Math.PI + 0.3, -0.3);
+        }
+        ctx.stroke();
+
+        // Gorro rojo de Santa con movimiento secundario en la borla
+        const balanceoGorro = Math.sin(faseCarrera * 0.8 + juego.tiempoGlobal * 4.5) * 2.8 + gorroY;
+        const puntaX = -21 + gorroX * dir;
+        const puntaY = -13 + balanceoGorro;
+
+        ctx.fillStyle = '#d32f2f';
+        ctx.beginPath();
+        ctx.moveTo(-15, -7);
+        ctx.quadraticCurveTo(-5, -31, 6, -24 + balanceoGorro * 0.4);
+        ctx.quadraticCurveTo(-18, -28, puntaX, puntaY);
+        ctx.quadraticCurveTo(-14, -13, -15, -7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#6f1111';
+        ctx.stroke();
+
+        // Borde blanco esponjoso del gorro
+        ctx.fillStyle = '#ffffff';
+        trazarRectRedondeado(-16, -12, 32, 7.5, 4);
+        ctx.fill();
+        ctx.strokeStyle = '#cfdceb';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        // Pompón blanco con retraso
+        ctx.beginPath();
+        ctx.arc(puntaX, puntaY, 5.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // Dibuja un alce original animado por partes (sin nariz roja, con bufanda y campanita por nivel)
+      function dibujarAlce(alce, tema = null) {
+        const cx = alce.x + alce.w / 2;
+        const cy = alce.y + alce.h;
+        const balanceo = Math.sin(alce.faseCamino) * 2.5;
+        const pataA = Math.sin(alce.faseCamino) * 0.45;
+        const pataB = Math.sin(alce.faseCamino + Math.PI) * 0.45;
+        const colorBufanda = tema ? tema.bufandaAlce : '#2e7d32';
+        const colorCampana = tema ? tema.campanaAlce : '#ffd54f';
+        const sueloSombraY = tema ? ALTURA_SUELO : cy;
+        const alturaSuelo = Math.max(0, sueloSombraY - cy);
+
+        // Sombra proyectada en el suelo
+        const fSombra = Math.max(0.3, 1 - alturaSuelo / 260);
+        ctx.save();
+        ctx.fillStyle = `rgba(10, 18, 38, ${0.26 * fSombra})`;
+        ctx.beginPath();
+        ctx.ellipse(cx, sueloSombraY, 25 * fSombra, 5.5 * fSombra, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(alce.dir, 1);
+
+        // 4 patas animadas con pezuñas oscuras
+        const posicionesPatas = [
+          { px: -14, ang: pataB },
+          { px: -7, ang: pataA },
+          { px: 9, ang: pataA },
+          { px: 16, ang: pataB }
+        ];
+        posicionesPatas.forEach(p => {
+          ctx.save();
+          ctx.translate(p.px, -18);
+          ctx.rotate(p.ang);
+          ctx.fillStyle = '#6d452c';
+          trazarRectRedondeado(-3.2, 0, 6.4, 17, 3);
+          ctx.fill();
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = '#3d2212';
+          ctx.stroke();
+          ctx.fillStyle = '#2d1c12';
+          trazarRectRedondeado(-3.5, 13, 7, 5, 2);
+          ctx.fill();
+          ctx.restore();
+        });
+
+        // Cuerpo marrón cálido y colita
+        ctx.save();
+        ctx.translate(0, balanceo * 0.5);
+
+        ctx.fillStyle = '#9c6644';
+        ctx.beginPath();
+        ctx.ellipse(-20, -28, 6, 4, -0.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        const gradCuerpo = ctx.createLinearGradient(0, -40, 0, -14);
+        gradCuerpo.addColorStop(0, '#b0744e');
+        gradCuerpo.addColorStop(1, '#75472b');
+        ctx.fillStyle = gradCuerpo;
+        trazarRectRedondeado(-21, -37, 38, 22, 11);
+        ctx.fill();
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = '#472613';
+        ctx.stroke();
+
+        // Alitas mágicas si es un alce volador de trineo
+        if (alce.tipo === 'volador') {
+          const aleteo = Math.sin(juego.tiempoGlobal * 14 + alce.x) * 0.45;
+          ctx.save();
+          ctx.translate(-2, -32);
+          ctx.rotate(-0.35 + aleteo);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+          ctx.strokeStyle = '#90caf9';
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.quadraticCurveTo(-18, -22, -26, -6);
+          ctx.quadraticCurveTo(-15, 2, 0, 4);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Bufanda de color distinto por nivel con cabo flotante + campanita
+        ctx.fillStyle = colorBufanda;
+        trazarRectRedondeado(9, -39, 13, 9, 4);
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+        ctx.stroke();
+
+        // Cabo trasero de la bufanda con retraso
+        ctx.beginPath();
+        ctx.moveTo(9, -34);
+        ctx.quadraticCurveTo(-2, -31 + (alce.bufandaLag || 0) * 4, -10, -24 + (alce.bufandaLag || 0) * 6);
+        ctx.lineTo(-4, -20 + (alce.bufandaLag || 0) * 5);
+        ctx.quadraticCurveTo(3, -27, 11, -30);
+        ctx.closePath();
+        ctx.fill();
+
+        // Campanita brillante colgando del cuello
+        ctx.fillStyle = colorCampana;
+        ctx.beginPath();
+        ctx.arc(17, -28, 4.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = '#4f2c17';
+        ctx.stroke();
+
+        // Cabeza animada
+        ctx.save();
+        ctx.translate(16, -40 + balanceo * 0.8);
+
+        // Astas ramificadas grandes
+        ctx.strokeStyle = '#e6c59c';
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-3, -10);
+        ctx.quadraticCurveTo(-12, -24, -6, -32);
+        ctx.moveTo(-8, -20);
+        ctx.lineTo(-16, -24);
+        ctx.moveTo(-7, -25);
+        ctx.lineTo(-1, -30);
+
+        ctx.moveTo(4, -10);
+        ctx.quadraticCurveTo(8, -25, 14, -31);
+        ctx.moveTo(9, -22);
+        ctx.lineTo(17, -23);
+        ctx.stroke();
+
+        // Oreja
+        ctx.fillStyle = '#8b5738';
+        ctx.beginPath();
+        ctx.ellipse(-7, -6, 6, 3.2, -0.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Cabeza y hocico redondeado
+        ctx.fillStyle = '#9c6644';
+        ctx.beginPath();
+        ctx.ellipse(2, -2, 11.5, 10.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#472613';
+        ctx.stroke();
+
+        ctx.fillStyle = '#c48f6b';
+        ctx.beginPath();
+        ctx.ellipse(11, 2, 7.5, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Ojo simpático pero travieso
+        ctx.fillStyle = '#1b1b1b';
+        ctx.beginPath();
+        ctx.arc(4, -5, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(4.8, -5.8, 0.9, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Ceja inclinada
+        ctx.strokeStyle = '#4f2c17';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(1, -9);
+        ctx.lineTo(8, -7);
+        ctx.stroke();
+
+        // Nariz natural de alce original (marrón oscuro brillante, sin nariz roja)
+        ctx.fillStyle = '#3b2114';
+        ctx.beginPath();
+        ctx.ellipse(17, 0.5, 4.4, 3.6, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.4)';
+        ctx.beginPath();
+        ctx.arc(15.8, -0.7, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+        ctx.restore();
+        ctx.restore();
+      }
+
+      // Dibuja el Power-up de Bastón de Caramelo con brillo festivo
+      function dibujarBaston(baston) {
+        const flot = Math.sin(juego.tiempoGlobal * 4 + baston.fase) * 5;
+        const cx = baston.x + baston.w / 2;
+        const cy = baston.baseY + baston.h / 2 + flot;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(Math.sin(juego.tiempoGlobal * 2.5 + baston.fase) * 0.14);
+
+        const g = ctx.createRadialGradient(0, 0, 4, 0, 0, 32);
+        g.addColorStop(0, 'rgba(255, 130, 170, 0.6)');
+        g.addColorStop(1, 'rgba(255, 130, 170, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, 32, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 11;
+        ctx.strokeStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(-4, 18);
+        ctx.lineTo(-4, -10);
+        ctx.arc(4, -10, 8, Math.PI, 0, false);
+        ctx.stroke();
+
+        ctx.lineWidth = 11;
+        ctx.strokeStyle = '#e53935';
+        ctx.setLineDash([7, 7]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        dibujarEstrella(11, -18, 4, 6, 2, '#fff59d');
+        ctx.restore();
+      }
+
+      // Dibuja los 5 jefes originales animados por partes con avisos de ataque y aturdimiento
+      function dibujarJefe(jefe) {
+        const cx = jefe.x + jefe.w / 2;
+        const cy = jefe.y + jefe.h;
+        const aturdido = jefe.estadoIA === 'aturdido';
+        const telegrafo = jefe.estadoIA === 'telegrafo';
+        const ataque = jefe.estadoIA === 'ataque';
+
+        // Sombra proyectada en el suelo
+        const alt = Math.max(0, ALTURA_SUELO - cy);
+        const fS = Math.max(0.4, 1 - alt / 280);
+        ctx.save();
+        ctx.fillStyle = `rgba(10, 18, 38, ${0.35 * fS})`;
+        ctx.beginPath();
+        ctx.ellipse(cx, ALTURA_SUELO, jefe.w * 0.48 * fS, 9 * fS, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.translate(cx, cy);
+
+        // Brillo rojo/amarillo de advertencia al telegrafiar un ataque
+        if (telegrafo) {
+          const pulso = 0.5 + 0.5 * Math.sin(juego.tiempoGlobal * 24);
+          const gWarn = ctx.createRadialGradient(0, -jefe.h / 2, 12, 0, -jefe.h / 2, jefe.w * 0.9);
+          gWarn.addColorStop(0, `rgba(255, 82, 82, ${0.55 * pulso})`);
+          gWarn.addColorStop(1, 'rgba(255, 82, 82, 0)');
+          ctx.fillStyle = gWarn;
+          ctx.beginPath();
+          ctx.arc(0, -jefe.h / 2, jefe.w * 0.9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        if (aturdido && Math.floor(juego.tiempoGlobal * 14) % 2 === 0) {
+          ctx.globalAlpha = 0.72;
+        }
+
+        ctx.save();
+        ctx.scale(jefe.dir, 1);
+        const bob = Math.sin(jefe.faseAnim) * 4;
+
+        if (jefe.tipo === 'muneco') {
+          // 1. Bolañón, Muñeco de Nieve Gigante (rueda al atacar)
+          const giro = ataque ? jefe.faseAnim * 1.4 : 0;
+          ctx.save();
+          if (ataque) {
+            ctx.translate(0, -jefe.h * 0.45);
+            ctx.rotate(giro);
+            ctx.translate(0, jefe.h * 0.45);
+          }
+          // Tres bolas nevadas con contorno
+          ctx.fillStyle = '#ffffff';
+          ctx.strokeStyle = '#90caf9';
+          ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.arc(0, -30, 34, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.beginPath(); ctx.arc(0, -68, 25, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.beginPath(); ctx.arc(0, -96, 18, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          // Bufanda roja
+          ctx.fillStyle = '#e53935';
+          trazarRectRedondeado(-19, -82, 38, 10, 5); ctx.fill();
+          // Sombrero de copa
+          ctx.fillStyle = '#263238';
+          ctx.fillRect(-20, -114, 40, 6);
+          ctx.fillRect(-13, -134, 26, 20);
+          ctx.fillStyle = '#e53935';
+          ctx.fillRect(-13, -118, 26, 4);
+          // Nariz de zanahoria y ojos
+          ctx.fillStyle = '#ff6d00';
+          ctx.beginPath(); ctx.moveTo(8, -96); ctx.lineTo(25, -93); ctx.lineTo(8, -90); ctx.closePath(); ctx.fill();
+          ctx.fillStyle = '#1b263b';
+          ctx.beginPath(); ctx.arc(7, -101, 2.8, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+        } else if (jefe.tipo === 'cascanueces') {
+          // 2. Capitán Cascanueces Gigante
+          const paso = Math.sin(jefe.faseAnim) * 0.35;
+          // Piernas y botas altas
+          [-12, 12].forEach((px, i) => {
+            ctx.save();
+            ctx.translate(px, -36);
+            ctx.rotate(i === 0 ? paso : -paso);
+            ctx.fillStyle = '#1e88e5';
+            ctx.fillRect(-6, 0, 12, 18);
+            ctx.fillStyle = '#212121';
+            trazarRectRedondeado(-7, 16, 16, 20, 4); ctx.fill();
+            ctx.restore();
+          });
+          // Casaca roja con botones dorados
+          ctx.save();
+          ctx.translate(0, bob * 0.5);
+          ctx.fillStyle = '#c62828';
+          trazarRectRedondeado(-24, -84, 48, 50, 10); ctx.fill();
+          ctx.lineWidth = 2.6; ctx.strokeStyle = '#6d1010'; ctx.stroke();
+          ctx.fillStyle = '#ffd54f';
+          ctx.fillRect(-24, -52, 48, 7);
+          [-74, -64].forEach(by => { ctx.beginPath(); ctx.arc(8, by, 3.5, 0, Math.PI * 2); ctx.fill(); });
+          // Cabeza y mandíbula articulada
+          ctx.fillStyle = '#ffe0b2';
+          trazarRectRedondeado(-18, -108, 36, 26, 8); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          trazarRectRedondeado(-12, -92, 24, 10, 3); ctx.fill();
+          // Gorro alto festivo
+          ctx.fillStyle = '#1a237e';
+          trazarRectRedondeado(-20, -134, 40, 28, 6); ctx.fill();
+          ctx.fillStyle = '#ffd54f';
+          ctx.fillRect(-22, -110, 44, 6);
+          ctx.fillStyle = '#1b1b1b';
+          ctx.beginPath(); ctx.arc(7, -99, 3, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+        } else if (jefe.tipo === 'oso') {
+          // 3. Ursus, Oso Polar que embiste
+          const paso = Math.sin(jefe.faseAnim) * 0.4;
+          [-26, -12, 14, 28].forEach((px, i) => {
+            ctx.save();
+            ctx.translate(px, -28);
+            ctx.rotate(i % 2 === 0 ? paso : -paso);
+            ctx.fillStyle = '#eceff1';
+            trazarRectRedondeado(-7, 0, 14, 28, 6); ctx.fill();
+            ctx.lineWidth = 2; ctx.strokeStyle = '#90a4ae'; ctx.stroke();
+            ctx.restore();
+          });
+          ctx.save();
+          ctx.translate(0, bob * 0.6);
+          ctx.fillStyle = '#ffffff';
+          ctx.strokeStyle = '#90a4ae';
+          ctx.lineWidth = 2.6;
+          trazarRectRedondeado(-42, -72, 74, 48, 22); ctx.fill(); ctx.stroke();
+          // Bufanda azul
+          ctx.fillStyle = '#0288d1';
+          trazarRectRedondeado(18, -72, 16, 40, 7); ctx.fill();
+          // Cabeza y orejas redondas
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath(); ctx.arc(28, -76, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.beginPath(); ctx.ellipse(34, -58, 21, 17, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = '#263238';
+          ctx.beginPath(); ctx.ellipse(52, -55, 5, 4, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(38, -62, 3, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+        } else if (jefe.tipo === 'golem') {
+          // 4. Criolito, Golem de Cristales de Hielo (flota y lanza carámbanos)
+          const levitacion = Math.sin(juego.tiempoGlobal * 3.5) * 7;
+          ctx.save();
+          ctx.translate(0, levitacion);
+          const gradCry = ctx.createLinearGradient(-30, -110, 30, -20);
+          gradCry.addColorStop(0, '#80f5ff');
+          gradCry.addColorStop(1, '#0277bd');
+          ctx.fillStyle = gradCry;
+          ctx.strokeStyle = '#e0f7fa';
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(0, -116);
+          ctx.lineTo(34, -84);
+          ctx.lineTo(24, -20);
+          ctx.lineTo(0, -8);
+          ctx.lineTo(-24, -20);
+          ctx.lineTo(-34, -84);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          // Puños flotantes
+          ctx.beginPath(); ctx.arc(-40, -56 + bob, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.beginPath(); ctx.arc(40, -56 - bob, 11, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          // Ojos brillantes
+          ctx.fillStyle = '#fff59d';
+          ctx.beginPath(); ctx.arc(8, -78, 4.5, 0, Math.PI * 2); ctx.arc(20, -78, 4.5, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+        } else {
+          // 5. Juguetrón, Robot Gigante del Taller
+          const paso = Math.sin(jefe.faseAnim) * 0.3;
+          [-16, 16].forEach((px, i) => {
+            ctx.save();
+            ctx.translate(px, -32);
+            ctx.rotate(i === 0 ? paso : -paso);
+            ctx.fillStyle = '#546e7a';
+            trazarRectRedondeado(-8, 0, 16, 30, 5); ctx.fill();
+            ctx.fillStyle = '#ffd54f';
+            trazarRectRedondeado(-10, 22, 22, 10, 4); ctx.fill();
+            ctx.restore();
+          });
+          ctx.save();
+          ctx.translate(0, bob * 0.5);
+          // Llave de cuerda trasera girando
+          ctx.save();
+          ctx.translate(-34, -68);
+          ctx.rotate(juego.tiempoGlobal * 4);
+          ctx.strokeStyle = '#ffd54f';
+          ctx.lineWidth = 5;
+          ctx.beginPath(); ctx.arc(0, -10, 8, 0, Math.PI * 2); ctx.arc(0, 10, 8, 0, Math.PI * 2); ctx.stroke();
+          ctx.restore();
+          // Cuerpo metálico festivo
+          const gradRob = ctx.createLinearGradient(-30, -90, 30, -30);
+          gradRob.addColorStop(0, '#ff5252');
+          gradRob.addColorStop(1, '#b71c1c');
+          ctx.fillStyle = gradRob;
+          trazarRectRedondeado(-30, -88, 60, 58, 12); ctx.fill();
+          ctx.lineWidth = 2.6; ctx.strokeStyle = '#ffd54f'; ctx.stroke();
+          // Cabeza con visor luminoso
+          ctx.fillStyle = '#cfd8dc';
+          trazarRectRedondeado(-22, -118, 44, 30, 8); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = '#263238';
+          trazarRectRedondeado(-12, -111, 30, 14, 5); ctx.fill();
+          ctx.fillStyle = telegrafo ? '#ff5252' : '#64ffda';
+          ctx.beginPath(); ctx.arc(0, -104, 4, 0, Math.PI * 2); ctx.arc(12, -104, 4, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+        }
+        ctx.restore();
+
+        // Signo de exclamación al telegrafiar ataque
+        if (telegrafo) {
+          ctx.fillStyle = '#ffeb3b';
+          ctx.strokeStyle = '#b71c1c';
+          ctx.lineWidth = 4;
+          ctx.font = '900 34px Trebuchet MS, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.strokeText('¡!', 0, -jefe.h - 18);
+          ctx.fillText('¡!', 0, -jefe.h - 18);
+        }
+
+        // Estrellitas girando cuando está aturdido
+        if (aturdido) {
+          for (let s = 0; s < 3; s++) {
+            const ang = juego.tiempoGlobal * 6 + (s * Math.PI * 2) / 3;
+            dibujarEstrella(Math.cos(ang) * 28, -jefe.h - 16 + Math.sin(ang) * 8, 5, 8, 3, '#fff59d');
+          }
+        }
+        ctx.restore();
+      }
+
+      // Dibuja los proyectiles lanzados por los jefes
+      function dibujarProyectilJefe(pr) {
+        const cx = pr.x + pr.w / 2;
+        const cy = pr.y + pr.h / 2;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(pr.rot || 0);
+
+        if (pr.tipo === 'carambano') {
+          ctx.fillStyle = '#80f5ff';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(0, -14); ctx.lineTo(10, 0); ctx.lineTo(0, 14); ctx.lineTo(-10, 0);
+          ctx.closePath();
+          ctx.fill(); ctx.stroke();
+        } else if (pr.tipo === 'engranaje') {
+          dibujarEngranaje(0, 0, 14, 8, 0, '#ffca28');
+        } else {
+          // Onda de choque nevada
+          ctx.fillStyle = '#80d8ff';
+          ctx.beginPath(); ctx.arc(0, 0, 11, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5; ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // Dibuja un regalo colorido que flota, gira suavemente y destella
+      function dibujarRegalo(reg) {
+        const flotacion = Math.sin(juego.tiempoGlobal * 3.4 + reg.fase) * 5;
+        const escalaRot = 0.86 + Math.abs(Math.cos(juego.tiempoGlobal * 2.2 + reg.fase)) * 0.18;
+        const cx = reg.x + reg.w / 2;
+        const cy = reg.baseY + reg.h / 2 + flotacion;
+
+        ctx.save();
+        ctx.translate(cx, cy);
+
+        // Aura brillante detrás del regalo
+        const gradGlow = ctx.createRadialGradient(0, 0, 4, 0, 0, 28);
+        gradGlow.addColorStop(0, 'rgba(255, 245, 160, 0.45)');
+        gradGlow.addColorStop(1, 'rgba(255, 245, 160, 0)');
+        ctx.fillStyle = gradGlow;
+        ctx.beginPath();
+        ctx.arc(0, 0, 28, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.scale(escalaRot, 1);
+
+        // Caja del regalo
+        ctx.fillStyle = reg.caja;
+        trazarRectRedondeado(-15, -13, 30, 28, 5);
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+        ctx.stroke();
+
+        // Tapa superior ligeramente más ancha
+        ctx.fillStyle = reg.caja;
+        trazarRectRedondeado(-17, -15, 34, 8, 3);
+        ctx.fill();
+        ctx.stroke();
+
+        // Cintas cruzadas
+        ctx.fillStyle = reg.cinta;
+        ctx.fillRect(-3.5, -15, 7, 30);
+        ctx.fillRect(-15, -3, 30, 6);
+
+        // Moño decorativo arriba
+        ctx.strokeStyle = reg.cinta;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(-6, -18, 6, 3.5, -0.35, 0, Math.PI * 2);
+        ctx.ellipse(6, -18, 6, 3.5, 0.35, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = reg.cinta;
+        ctx.beginPath();
+        ctx.arc(0, -16, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Destello estrellado intermitente
+        const pulso = Math.sin(juego.tiempoGlobal * 5 + reg.fase);
+        if (pulso > 0.3) {
+          dibujarEstrella(12, -16, 4, 5 * pulso, 1.5, '#ffffff');
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 9. RENDERIZADO DE ESCENARIOS, PARALLAX, PLATAFORMAS Y METAS
+      // =========================================================================
+      function dibujarFondoNivel(tema, camaraX) {
+        // 1. Cielo degradado
+        const gradCielo = ctx.createLinearGradient(0, 0, 0, ALTO);
+        gradCielo.addColorStop(0, tema.cielo[0]);
+        gradCielo.addColorStop(0.58, tema.cielo[1]);
+        gradCielo.addColorStop(1, tema.cielo[2]);
+        ctx.fillStyle = gradCielo;
+        ctx.fillRect(0, 0, ANCHO, ALTO);
+
+        // Estrellas suaves en el cielo
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+        for (let i = 0; i < 42; i++) {
+          const sx = ((i * 193 - camaraX * 0.05) % ANCHO + ANCHO) % ANCHO;
+          const sy = 28 + (i * 71) % 240;
+          const parp = 1.2 + Math.sin(juego.tiempoGlobal * 2.5 + i) * 0.8;
+          ctx.beginPath();
+          ctx.arc(sx, sy, Math.max(0.7, parp), 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Luna o resplandor central (o aurora en nivel 3)
+        if (tema.id === 3) {
+          ctx.save();
+          for (let a = 0; a < 2; a++) {
+            const gradAurora = ctx.createLinearGradient(0, 50, 0, 290);
+            gradAurora.addColorStop(0, 'rgba(100, 255, 218, 0)');
+            gradAurora.addColorStop(0.5, a === 0 ? 'rgba(100, 255, 218, 0.22)' : 'rgba(128, 216, 255, 0.18)');
+            gradAurora.addColorStop(1, 'rgba(100, 255, 218, 0)');
+            ctx.fillStyle = gradAurora;
+            ctx.beginPath();
+            ctx.moveTo(0, 240);
+            for (let x = 0; x <= ANCHO; x += 64) {
+              const wave = Math.sin(x * 0.006 + juego.tiempoGlobal * 0.8 + a * 2) * 35;
+              ctx.lineTo(x, 140 + a * 40 + wave);
+            }
+            ctx.lineTo(ANCHO, 280);
+            ctx.lineTo(0, 280);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        if (tema.id !== 4 && tema.id !== 5) {
+          const lunaX = 1040 - camaraX * 0.03;
+          const lunaY = 115;
+          const glow = ctx.createRadialGradient(lunaX, lunaY, 15, lunaX, lunaY, 110);
+          glow.addColorStop(0, 'rgba(255, 252, 220, 0.45)');
+          glow.addColorStop(1, 'rgba(255, 252, 220, 0)');
+          ctx.fillStyle = glow;
+          ctx.beginPath();
+          ctx.arc(lunaX, lunaY, 110, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = tema.lunaColor;
+          ctx.beginPath();
+          ctx.arc(lunaX, lunaY, 40, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 2. Capa Parallax 1 (muy lejana, velocidad 0.15)
+        dibujarCapaParallax1(tema, camaraX * 0.15);
+
+        // Niebla suave lejana para dar profundidad atmosférica
+        const gradNiebla1 = ctx.createLinearGradient(0, ALTO * 0.48, 0, ALTURA_SUELO);
+        gradNiebla1.addColorStop(0, 'rgba(255, 255, 255, 0)');
+        gradNiebla1.addColorStop(1, tema.nieblaColor);
+        ctx.fillStyle = gradNiebla1;
+        ctx.fillRect(0, ALTO * 0.48, ANCHO, ALTURA_SUELO - ALTO * 0.48);
+
+        // 3. Capa Parallax 2 (media, velocidad 0.35)
+        dibujarCapaParallax2(tema, camaraX * 0.35);
+
+        // 4. Capa Parallax 3 (cercana al fondo, velocidad 0.6)
+        dibujarCapaParallax3(tema, camaraX * 0.6);
+
+        // Iluminación ambiental distinta por nivel
+        ctx.fillStyle = tema.luzAmbiente;
+        ctx.fillRect(0, 0, ANCHO, ALTO);
+      }
+
+      function dibujarCapaParallax1(tema, offset) {
+        ctx.save();
+        if (tema.id === 1 || tema.id === 2 || tema.id === 3) {
+          // Grandes montañas o siluetas de fondo
+          const paso = 320;
+          const inicio = Math.floor(offset / paso) - 1;
+          for (let i = inicio; i < inicio + 6; i++) {
+            const x = i * paso - offset;
+            const h = 190 + ((Math.abs(i) * 53) % 110);
+            ctx.fillStyle = tema.capas[0];
+            ctx.beginPath();
+            ctx.moveTo(x - 40, ALTURA_SUELO);
+            ctx.lineTo(x + paso * 0.5, ALTURA_SUELO - h);
+            ctx.lineTo(x + paso + 40, ALTURA_SUELO);
+            ctx.closePath();
+            ctx.fill();
+
+            if (tema.id === 1) {
+              // Cumbre nevada
+              ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+              ctx.beginPath();
+              ctx.moveTo(x + paso * 0.5, ALTURA_SUELO - h);
+              ctx.lineTo(x + paso * 0.5 - 55, ALTURA_SUELO - h + 65);
+              ctx.lineTo(x + paso * 0.5, ALTURA_SUELO - h + 48);
+              ctx.lineTo(x + paso * 0.5 + 55, ALTURA_SUELO - h + 65);
+              ctx.closePath();
+              ctx.fill();
+            }
+          }
+        } else if (tema.id === 4) {
+          // Cueva de hielo: techo cavernoso y pilares glaciares lejanos
+          ctx.fillStyle = tema.capas[0];
+          const paso = 280;
+          const inicio = Math.floor(offset / paso) - 1;
+          for (let i = inicio; i < inicio + 7; i++) {
+            const x = i * paso - offset;
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x + 90, 95 + (Math.abs(i) % 3) * 28);
+            ctx.lineTo(x + 190, 40);
+            ctx.lineTo(x + paso, 110);
+            ctx.lineTo(x + paso, 0);
+            ctx.closePath();
+            ctx.fill();
+
+            // Pilar de hielo lejano
+            ctx.fillStyle = 'rgba(92, 200, 255, 0.14)';
+            ctx.fillRect(x + 120, 80, 48, ALTURA_SUELO - 80);
+            ctx.fillStyle = tema.capas[0];
+          }
+        } else if (tema.id === 5) {
+          // Taller de Santa: grandes ventanales nevados y engranajes gigantes girando
+          const paso = 420;
+          const inicio = Math.floor(offset / paso) - 1;
+          for (let i = inicio; i < inicio + 5; i++) {
+            const x = i * paso - offset;
+            // Ventanal con noche estrellada fuera
+            ctx.fillStyle = '#182b4d';
+            trazarRectRedondeado(x + 50, 120, 160, 220, 80);
+            ctx.fill();
+            ctx.strokeStyle = '#c78c3c';
+            ctx.lineWidth = 8;
+            ctx.stroke();
+
+            // Marco cruzado de la ventana
+            ctx.beginPath();
+            ctx.moveTo(x + 130, 120);
+            ctx.lineTo(x + 130, 340);
+            ctx.moveTo(x + 50, 240);
+            ctx.lineTo(x + 210, 240);
+            ctx.stroke();
+
+            // Engranaje gigante giratorio
+            dibujarEngranaje(x + 310, 240, 62, 10, juego.tiempoGlobal * 0.4 * (i % 2 === 0 ? 1 : -1), 'rgba(255, 202, 40, 0.22)');
+          }
+        }
+        ctx.restore();
+      }
+
+      function dibujarCapaParallax2(tema, offset) {
+        ctx.save();
+        const paso = 260;
+        const inicio = Math.floor(offset / paso) - 1;
+
+        for (let i = inicio; i < inicio + 7; i++) {
+          const x = i * paso - offset;
+
+          if (tema.id === 1) {
+            // Colinas intermedias con pinos lejanos
+            ctx.fillStyle = tema.capas[1];
+            ctx.beginPath();
+            ctx.ellipse(x + 130, ALTURA_SUELO + 30, 210, 175, 0, Math.PI, 0);
+            ctx.fill();
+            dibujarPinoSimple(x + 90, ALTURA_SUELO - 125, 0.65, '#3b5e82', '#d7ecff');
+            dibujarPinoSimple(x + 190, ALTURA_SUELO - 105, 0.55, '#3b5e82', '#d7ecff');
+          } else if (tema.id === 2) {
+            // Casitas acogedoras navideñas con ventanas iluminadas y guirnaldas
+            const altoCasa = 130 + (Math.abs(i) % 2) * 35;
+            const cy = ALTURA_SUELO - altoCasa;
+            ctx.fillStyle = i % 2 === 0 ? '#5c3c58' : '#4a436e';
+            ctx.fillRect(x + 30, cy, 170, altoCasa);
+
+            // Tejado nevado
+            ctx.fillStyle = '#b71c1c';
+            ctx.beginPath();
+            ctx.moveTo(x + 15, cy);
+            ctx.lineTo(x + 115, cy - 68);
+            ctx.lineTo(x + 215, cy);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = '#fff9f2';
+            ctx.beginPath();
+            ctx.moveTo(x + 15, cy);
+            ctx.lineTo(x + 115, cy - 68);
+            ctx.lineTo(x + 215, cy);
+            ctx.lineTo(x + 205, cy + 12);
+            ctx.lineTo(x + 115, cy - 52);
+            ctx.lineTo(x + 25, cy + 12);
+            ctx.closePath();
+            ctx.fill();
+
+            // Chimenea con humito
+            ctx.fillStyle = '#6d3b2e';
+            ctx.fillRect(x + 155, cy - 58, 22, 34);
+
+            // Ventanas cálidas brillantes
+            ctx.fillStyle = '#ffd54f';
+            trazarRectRedondeado(x + 56, cy + 28, 36, 40, 6);
+            ctx.fill();
+            trazarRectRedondeado(x + 132, cy + 28, 36, 40, 6);
+            ctx.fill();
+
+            // Bombillas de colores colgadas entre casitas
+            for (let b = 0; b < 5; b++) {
+              const bx = x + 200 + b * 14;
+              const by = cy + 10 + Math.sin(b * 0.8) * 10;
+              const cols = ['#ff5252', '#ffd740', '#69f0ae', '#40c4ff'];
+              ctx.fillStyle = cols[(b + Math.abs(i)) % cols.length];
+              ctx.beginPath();
+              ctx.arc(bx, by, 4, 0, Math.PI * 2);
+              ctx.fill();
+            }
+          } else if (tema.id === 3) {
+            // Bosque denso de pinos altos
+            dibujarPinoSimple(x + 40, ALTURA_SUELO - 10, 1.35, tema.capas[1], '#c8ede7');
+            dibujarPinoSimple(x + 165, ALTURA_SUELO - 10, 1.1, '#123632', '#b2dfd8');
+          } else if (tema.id === 4) {
+            // Cristales gigantes luminosos en la cueva
+            const pulso = 0.75 + 0.25 * Math.sin(juego.tiempoGlobal * 2 + i);
+            ctx.fillStyle = `rgba(64, 240, 255, ${0.28 * pulso})`;
+            ctx.beginPath();
+            ctx.moveTo(x + 60, ALTURA_SUELO);
+            ctx.lineTo(x + 95, ALTURA_SUELO - 190);
+            ctx.lineTo(x + 135, ALTURA_SUELO - 165);
+            ctx.lineTo(x + 150, ALTURA_SUELO);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = `rgba(179, 136, 255, ${0.22 * pulso})`;
+            ctx.beginPath();
+            ctx.moveTo(x + 150, ALTURA_SUELO);
+            ctx.lineTo(x + 185, ALTURA_SUELO - 135);
+            ctx.lineTo(x + 225, ALTURA_SUELO);
+            ctx.closePath();
+            ctx.fill();
+          } else if (tema.id === 5) {
+            // Columnas de bastón de caramelo y estantes con juguetes
+            ctx.fillStyle = '#fff5ee';
+            ctx.fillRect(x + 25, 110, 26, ALTURA_SUELO - 110);
+            ctx.fillStyle = '#d32f2f';
+            for (let s = 120; s < ALTURA_SUELO; s += 38) {
+              ctx.fillRect(x + 25, s, 26, 16);
+            }
+            // Guirnalda verde arriba
+            ctx.strokeStyle = '#2e7d32';
+            ctx.lineWidth = 14;
+            ctx.beginPath();
+            ctx.moveTo(x + 50, 135);
+            ctx.quadraticCurveTo(x + 155, 185, x + 285, 135);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+
+      function dibujarCapaParallax3(tema, offset) {
+        ctx.save();
+        const paso = 320;
+        const inicio = Math.floor(offset / paso) - 1;
+        ctx.fillStyle = tema.capas[2];
+        ctx.globalAlpha = tema.id === 5 ? 0.18 : 0.48;
+
+        for (let i = inicio; i < inicio + 6; i++) {
+          const x = i * paso - offset;
+          ctx.beginPath();
+          ctx.ellipse(x + 160, ALTURA_SUELO + 18, 210, 72, 0, Math.PI, 0);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      function dibujarEngranaje(cx, cy, radio, dientes, angulo, color) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(angulo);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(0, 0, radio * 0.78, 0, Math.PI * 2);
+        ctx.fill();
+        for (let i = 0; i < dientes; i++) {
+          ctx.save();
+          ctx.rotate((i * Math.PI * 2) / dientes);
+          ctx.fillRect(-radio * 0.14, -radio, radio * 0.28, radio * 0.32);
+          ctx.restore();
+        }
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.restore();
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.fillStyle = '#3b161b';
+        ctx.beginPath();
+        ctx.arc(0, 0, radio * 0.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function dibujarPinoSimple(cx, baseY, escala, colorArbol, colorNieve) {
+        ctx.save();
+        ctx.translate(cx, baseY);
+        ctx.scale(escala, escala);
+
+        ctx.fillStyle = '#5d4037';
+        ctx.fillRect(-10, -28, 20, 32);
+
+        for (let capa = 0; capa < 3; capa++) {
+          const y = -22 - capa * 34;
+          const ancho = 58 - capa * 12;
+          const alto = 55 - capa * 6;
+          ctx.fillStyle = colorArbol;
+          ctx.beginPath();
+          ctx.moveTo(0, y - alto);
+          ctx.lineTo(-ancho, y);
+          ctx.lineTo(ancho, y);
+          ctx.closePath();
+          ctx.fill();
+
+          // Nieve sobre las ramas
+          ctx.fillStyle = colorNieve;
+          ctx.beginPath();
+          ctx.moveTo(0, y - alto);
+          ctx.lineTo(-ancho * 0.48, y - alto * 0.52);
+          ctx.lineTo(0, y - alto * 0.62);
+          ctx.lineTo(ancho * 0.48, y - alto * 0.52);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Dibuja plataformas con nieve encima, textura y sombra
+      function dibujarPlataforma(plat, tema) {
+        const { x, y, w, h, esSuelo } = plat;
+
+        ctx.save();
+        // Sombra proyectada bajo plataformas flotantes
+        if (!esSuelo) {
+          ctx.fillStyle = 'rgba(8, 15, 35, 0.35)';
+          trazarRectRedondeado(x + 6, y + 10, w, h, 12);
+          ctx.fill();
+        }
+
+        // Base de roca, madera o hielo con degradado
+        const grad = ctx.createLinearGradient(0, y, 0, y + h);
+        grad.addColorStop(0, tema.platBase);
+        grad.addColorStop(1, tema.platSombra);
+        ctx.fillStyle = grad;
+        trazarRectRedondeado(x, y, w, h, esSuelo ? 6 : 12);
+        ctx.fill();
+
+        // Textura interior (vetas de roca, ladrillos, hielo o madera)
+        ctx.save();
+        ctx.beginPath();
+        trazarRectRedondeado(x, y, w, h, esSuelo ? 6 : 12);
+        ctx.clip();
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
+        for (let tx = x + 18; tx < x + w - 20; tx += 46) {
+          if (tema.id === 4) {
+            // Facetas de hielo brillante
+            ctx.beginPath();
+            ctx.moveTo(tx, y + 10);
+            ctx.lineTo(tx + 22, y + h);
+            ctx.lineTo(tx + 38, y + h);
+            ctx.lineTo(tx + 16, y + 10);
+            ctx.closePath();
+            ctx.fill();
+          } else if (tema.id === 2) {
+            // Ladrillos del pueblo
+            ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(tx - 10, y + 14, 34, 14);
+          } else {
+            // Detalle rocoso o madera
+            trazarRectRedondeado(tx, y + 16, 22, 7, 3);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+
+        // Contorno limpio
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = tema.platBorde;
+        trazarRectRedondeado(x, y, w, h, esSuelo ? 6 : 12);
+        ctx.stroke();
+
+        // Luces navideñas colgando bajo plataformas en el Pueblo (nivel 2)
+        if (!esSuelo && tema.id === 2) {
+          const cols = ['#ff5252', '#ffd740', '#69f0ae', '#40c4ff'];
+          for (let lx = x + 22, idx = 0; lx < x + w - 16; lx += 34, idx++) {
+            ctx.fillStyle = cols[idx % cols.length];
+            ctx.beginPath();
+            ctx.arc(lx, y + h + 4, 4.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Capa de nieve acumulada arriba con ondas suaves
+        ctx.fillStyle = tema.nieveSombra;
+        ctx.beginPath();
+        ctx.moveTo(x - 2, y + 12);
+        for (let sx = x; sx <= x + w; sx += 24) {
+          const caida = 14 + Math.sin(sx * 0.11) * 5;
+          ctx.lineTo(sx, y + caida);
+        }
+        ctx.lineTo(x + w + 2, y + 12);
+        ctx.lineTo(x + w + 2, y);
+        ctx.lineTo(x - 2, y);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = tema.nieveColor;
+        trazarRectRedondeado(x - 3, y - 4, w + 6, 14, 7);
+        ctx.fill();
+
+        ctx.restore();
+      }
+
+      // Decoraciones en el suelo para dar vida al entorno
+      function dibujarDecoracion(dec) {
+        const y = ALTURA_SUELO;
+        ctx.save();
+        ctx.translate(dec.x, y);
+        ctx.scale(dec.escala, dec.escala);
+
+        if (dec.tipo === 'pino') {
+          dibujarPinoSimple(0, 0, 1.0, '#1b5e20', '#ffffff');
+        } else if (dec.tipo === 'muneco') {
+          // Muñeco de nieve simpático
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(0, -18, 18, 0, Math.PI * 2);
+          ctx.arc(0, -44, 13, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ff6d00';
+          ctx.beginPath();
+          ctx.moveTo(2, -44);
+          ctx.lineTo(14, -42);
+          ctx.lineTo(2, -40);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#d32f2f';
+          ctx.fillRect(-10, -34, 20, 5);
+        } else if (dec.tipo === 'farol') {
+          ctx.fillStyle = '#263238';
+          ctx.fillRect(-4, -95, 8, 95);
+          ctx.fillStyle = '#ffd54f';
+          trazarRectRedondeado(-11, -116, 22, 24, 5);
+          ctx.fill();
+          const g = ctx.createRadialGradient(0, -104, 4, 0, -104, 42);
+          g.addColorStop(0, 'rgba(255, 220, 100, 0.45)');
+          g.addColorStop(1, 'rgba(255, 220, 100, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(0, -104, 42, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (dec.tipo === 'buzon') {
+          ctx.fillStyle = '#5d4037';
+          ctx.fillRect(-4, -46, 8, 46);
+          ctx.fillStyle = '#d32f2f';
+          trazarRectRedondeado(-16, -66, 32, 24, 10);
+          ctx.fill();
+          ctx.fillStyle = '#ffd54f';
+          ctx.fillRect(-8, -57, 16, 4);
+        } else if (dec.tipo === 'cristal') {
+          const gCris = ctx.createRadialGradient(0, -28, 4, 0, -28, 44);
+          gCris.addColorStop(0, 'rgba(100, 245, 255, 0.45)');
+          gCris.addColorStop(1, 'rgba(100, 245, 255, 0)');
+          ctx.fillStyle = gCris;
+          ctx.beginPath();
+          ctx.arc(0, -28, 44, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = 'rgba(100, 245, 255, 0.78)';
+          ctx.beginPath();
+          ctx.moveTo(-16, 0);
+          ctx.lineTo(-4, -58);
+          ctx.lineTo(8, -42);
+          ctx.lineTo(18, 0);
+          ctx.closePath();
+          ctx.fill();
+        } else if (dec.tipo === 'baston') {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 12;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(0, -64);
+          ctx.arc(14, -64, 14, Math.PI, 0, false);
+          ctx.stroke();
+          ctx.strokeStyle = '#e53935';
+          ctx.setLineDash([10, 10]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else if (dec.tipo === 'engranaje') {
+          dibujarEngranaje(0, -34, 30, 8, juego.tiempoGlobal * 0.9, '#ffb300');
+        }
+
+        ctx.restore();
+      }
+
+      // Dibuja el banderín de punto de control a mitad del nivel
+      function dibujarBanderin(banderin) {
+        const { x, y, activado, anim } = banderin;
+        ctx.save();
+        ctx.translate(x, y);
+
+        // Mástil de madera con bola dorada
+        ctx.fillStyle = '#6d4c41';
+        trazarRectRedondeado(4, 0, 8, 92, 4);
+        ctx.fill();
+        ctx.fillStyle = '#ffd54f';
+        ctx.beginPath();
+        ctx.arc(8, 0, 7, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Bandera que ondea y sube al activarse
+        const offsetY = activado ? 8 : 34 - anim * 26;
+        const onda = Math.sin(juego.tiempoGlobal * 6) * 4;
+        ctx.fillStyle = activado ? '#2e7d32' : '#90a4ae';
+        ctx.beginPath();
+        ctx.moveTo(12, offsetY);
+        ctx.quadraticCurveTo(32, offsetY + onda, 50, offsetY + 12);
+        ctx.lineTo(12, offsetY + 26);
+        ctx.closePath();
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+
+        if (activado) {
+          dibujarEstrella(28, offsetY + 13, 5, 6, 2.5, '#ffd54f');
+        }
+
+        ctx.restore();
+      }
+
+      // Dibuja la meta final del nivel (puerta mágica o trineo festivo)
+      function dibujarMeta(meta) {
+        const { x, y, w, h, abierta } = meta;
+        const cx = x + w / 2;
+        const cy = y + h / 2;
+
+        ctx.save();
+        // Resplandor cuando la meta está abierta (90+ puntos)
+        if (abierta) {
+          const g = ctx.createRadialGradient(cx, cy, 12, cx, cy, 98);
+          g.addColorStop(0, 'rgba(105, 240, 174, 0.72)');
+          g.addColorStop(1, 'rgba(105, 240, 174, 0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 98, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Arco festivo o trineo en el nivel 5
+        if (juego.nivelActual === 4) {
+          // Trineo brillante de Santa
+          ctx.fillStyle = '#ffd54f';
+          ctx.fillRect(x + 4, y + h - 10, w - 8, 7);
+          ctx.fillStyle = abierta ? '#d32f2f' : '#616161';
+          trazarRectRedondeado(x + 10, y + 48, w - 20, 64, 18);
+          ctx.fill();
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = '#ffd54f';
+          ctx.stroke();
+        } else {
+          // Puerta navideña mágica con corona
+          ctx.fillStyle = '#5d4037';
+          trazarRectRedondeado(x + 8, y + 6, w - 16, h - 6, 46);
+          ctx.fill();
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = abierta ? '#69f0ae' : '#b0bec5';
+          ctx.stroke();
+
+          ctx.fillStyle = abierta ? '#26a69a' : '#37474f';
+          trazarRectRedondeado(x + 18, y + 18, w - 36, h - 18, 36);
+          ctx.fill();
+
+          if (abierta) {
+            // Portal luminoso giratorio
+            const gPortal = ctx.createRadialGradient(cx, cy + 8, 4, cx, cy + 8, 42);
+            gPortal.addColorStop(0, '#ffffff');
+            gPortal.addColorStop(0.5, '#64ffda');
+            gPortal.addColorStop(1, 'rgba(38, 166, 154, 0)');
+            ctx.fillStyle = gPortal;
+            ctx.beginPath();
+            ctx.arc(cx, cy + 8, 42, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        // Cartel indicador encima de la meta
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 18px Trebuchet MS, sans-serif';
+        if (abierta) {
+          ctx.fillStyle = '#69f0ae';
+          ctx.fillText('¡META ABIERTA!', cx, y - 14);
+        } else {
+          const faltan = Math.max(0, META_PUNTOS_NIVEL - juego.puntosNivel);
+          const jefeVivo = juego.nivel && !juego.nivel.jefe.derrotado;
+          ctx.fillStyle = '#ffe082';
+          if (faltan > 0 && jefeVivo) {
+            ctx.fillText(`Faltan ${faltan} pts y Jefe`, cx, y - 14);
+          } else if (faltan > 0) {
+            ctx.fillText(`Faltan ${faltan} pts`, cx, y - 14);
+          } else {
+            ctx.fillText('¡Derrota al jefe!', cx, y - 14);
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 10. ESCENAS ILUSTRADAS DE INTRODUCCIÓN (4) Y FINAL (3)
+      // =========================================================================
+      const TEXTOS_INTRO = [
+        'En lo alto del Polo Norte, Chispa el elfo travieso ayudaba a preparar los últimos juguetes de Nochebuena.',
+        'De pronto, ¡una gigantesca ventisca mágica sopló sobre la aldea y dispersó todos los regalos por el cielo!',
+        'Los regalos cayeron en cinco lugares lejanos, y unos alces alocados empezaron a patrullar los caminos.',
+        '¡Solo Chispa puede recuperarlos a tiempo! Reúne 90 puntos en cada lugar y salva la Navidad.'
+      ];
+
+      const TEXTOS_FINAL = [
+        '¡Chispa recuperó los regalos perdidos! Con el trineo lleno hasta arriba, emprendió el gran reparto nocturno.',
+        'Al amanecer, todos los niños y niñas despertaron felices al descubrir sus regalos bajo el árbol decorado.',
+        'Santa agradeció a Chispa su valentía con una brillante medalla dorada. ¡Gracias a ti, la Navidad se ha salvado!'
+      ];
+
+      function dibujarEscenaIntro(indice) {
+        // Marco ilustrado ocupando la parte superior y caja de historia abajo
+        const grad = ctx.createLinearGradient(0, 0, 0, ALTO);
+        grad.addColorStop(0, '#122244');
+        grad.addColorStop(1, '#264677');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, ANCHO, ALTO);
+
+        // Nieve suave
+        dibujarNieveOverlay();
+
+        // Ventana de ilustración cartoon
+        const ix = 140, iy = 46, iw = ANCHO - 280, ih = 410;
+        ctx.save();
+        trazarRectRedondeado(ix, iy, iw, ih, 26);
+        ctx.clip();
+
+        if (indice === 0) {
+          // Escena 1: Taller cálido con árbol y regalos
+          const g1 = ctx.createLinearGradient(0, iy, 0, iy + ih);
+          g1.addColorStop(0, '#4a1b1f');
+          g1.addColorStop(1, '#7a2f29');
+          ctx.fillStyle = g1;
+          ctx.fillRect(ix, iy, iw, ih);
+
+          // Suelo de madera
+          ctx.fillStyle = '#5d341a';
+          ctx.fillRect(ix, iy + 320, iw, 90);
+
+          // Árbol navideño gigante decorado
+          dibujarPinoSimple(ix + 240, iy + 325, 2.35, '#1b5e20', '#81c784');
+          dibujarEstrella(ix + 240, iy + 72, 5, 22, 9, '#ffd54f');
+          ['#ff5252', '#ffd740', '#40c4ff', '#ff80ab'].forEach((c, idx) => {
+            ctx.fillStyle = c;
+            ctx.beginPath();
+            ctx.arc(ix + 210 + (idx % 3) * 28, iy + 150 + idx * 32, 8, 0, Math.PI * 2);
+            ctx.fill();
+          });
+
+          // Pila de regalos y Chispa saludando
+          dibujarRegalo({ x: ix + 670, baseY: iy + 286, w: 36, h: 36, fase: 0, caja: '#e53935', cinta: '#ffd54f' });
+          dibujarRegalo({ x: ix + 730, baseY: iy + 286, w: 36, h: 36, fase: 1, caja: '#1e88e5', cinta: '#fff176' });
+          dibujarRegalo({ x: ix + 700, baseY: iy + 244, w: 36, h: 36, fase: 2, caja: '#2e7d32', cinta: '#ff5252' });
+          dibujarChispa(ix + 515, iy + 325, 2.1, 2.1, 1, juego.tiempoGlobal * 2, false, true);
+        } else if (indice === 1) {
+          // Escena 2: Ventisca arremolinada llevando los regalos por el cielo
+          const g2 = ctx.createLinearGradient(0, iy, 0, iy + ih);
+          g2.addColorStop(0, '#0d1b3e');
+          g2.addColorStop(1, '#3b6ca8');
+          ctx.fillStyle = g2;
+          ctx.fillRect(ix, iy, iw, ih);
+
+          // Ráfagas curvas de viento
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+          ctx.lineWidth = 6;
+          for (let r = 0; r < 5; r++) {
+            const shift = (juego.tiempoGlobal * 120 + r * 90) % 240;
+            ctx.beginPath();
+            ctx.moveTo(ix - 40 + shift, iy + 80 + r * 60);
+            ctx.bezierCurveTo(ix + 260, iy + 20 + r * 60, ix + 520, iy + 150 + r * 40, ix + iw + 40, iy + 60 + r * 55);
+            ctx.stroke();
+          }
+
+          // Suelo nevado y Chispa sorprendido
+          ctx.fillStyle = '#e3f2fd';
+          ctx.fillRect(ix, iy + 330, iw, 80);
+          dibujarChispa(ix + 220, iy + 332, 1.9, 1.9, 1, 0, false, false);
+
+          // Regalos volando en el viento
+          dibujarRegalo({ x: ix + 480, baseY: iy + 130, w: 36, h: 36, fase: 0.4, caja: '#e53935', cinta: '#ffd54f' });
+          dibujarRegalo({ x: ix + 670, baseY: iy + 85, w: 36, h: 36, fase: 1.5, caja: '#8e24aa', cinta: '#80deea' });
+          dibujarRegalo({ x: ix + 800, baseY: iy + 185, w: 36, h: 36, fase: 2.3, caja: '#2e7d32', cinta: '#ff5252' });
+        } else if (indice === 2) {
+          // Escena 3: Cinco lugares y alces de nariz roja
+          const g3 = ctx.createLinearGradient(0, iy, 0, iy + ih);
+          g3.addColorStop(0, '#162d59');
+          g3.addColorStop(1, '#5897cf');
+          ctx.fillStyle = g3;
+          ctx.fillRect(ix, iy, iw, ih);
+
+          // Montañas, pino, cristal y casita en miniatura
+          ctx.fillStyle = '#90b4d8';
+          ctx.beginPath();
+          ctx.moveTo(ix, iy + 340);
+          ctx.lineTo(ix + 160, iy + 120);
+          ctx.lineTo(ix + 340, iy + 340);
+          ctx.closePath();
+          ctx.fill();
+
+          dibujarPinoSimple(ix + 470, iy + 340, 1.5, '#1b5e20', '#ffffff');
+          ctx.fillStyle = '#40f0ff';
+          ctx.beginPath();
+          ctx.moveTo(ix + 690, iy + 340);
+          ctx.lineTo(ix + 730, iy + 210);
+          ctx.lineTo(ix + 775, iy + 340);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(ix, iy + 335, iw, 80);
+
+          // Alce simpático caminando
+          dibujarAlce({ x: ix + 520, y: iy + 283, w: 58, h: 52, dir: -1, faseCamino: juego.tiempoGlobal * 5 });
+          dibujarRegalo({ x: ix + 240, baseY: iy + 295, w: 36, h: 36, fase: 0, caja: '#fb8c00', cinta: '#ffffff' });
+        } else {
+          // Escena 4: Chispa listo para la aventura
+          const g4 = ctx.createLinearGradient(0, iy, 0, iy + ih);
+          g4.addColorStop(0, '#0f2547');
+          g4.addColorStop(1, '#3474b4');
+          ctx.fillStyle = g4;
+          ctx.fillRect(ix, iy, iw, ih);
+
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(ix, iy + 330, iw, 80);
+
+          dibujarEstrella(ix + iw / 2, iy + 185, 8, 120, 60, 'rgba(255, 224, 102, 0.22)');
+          const saltoDemo = Math.abs(Math.sin(juego.tiempoGlobal * 3)) * 36;
+          dibujarChispa(ix + 430, iy + 310 - saltoDemo, 2.2, 2.2, 1, juego.tiempoGlobal * 6, saltoDemo > 8, true);
+          dibujarRegalo({ x: ix + 560, baseY: iy + 210, w: 36, h: 36, fase: 0.7, caja: '#e53935', cinta: '#ffd54f' });
+        }
+        ctx.restore();
+
+        // Marco decorativo dorado
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = '#ffd54f';
+        trazarRectRedondeado(ix, iy, iw, ih, 26);
+        ctx.stroke();
+
+        // Caja de texto narrativa
+        dibujarCajaNarrativa(TEXTOS_INTRO[indice], `Escena ${indice + 1} de 4`);
+
+        // Botón "Siguiente" o "¡Al Menú!"
+        const textoBoton = indice < 3 ? 'Siguiente ➔' : 'Continuar ➔';
+        dibujarBotonFestivo(ANCHO / 2 - 140, 622, 280, 64, textoBoton, '#d32f2f', '#ff5252', avanzarIntro);
+      }
+
+      function dibujarEscenaFinal(indice) {
+        const grad = ctx.createLinearGradient(0, 0, 0, ALTO);
+        grad.addColorStop(0, '#131d40');
+        grad.addColorStop(1, '#31255a');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, ANCHO, ALTO);
+        dibujarNieveOverlay();
+
+        const ix = 140, iy = 40, iw = ANCHO - 280, ih = 390;
+        ctx.save();
+        trazarRectRedondeado(ix, iy, iw, ih, 26);
+        ctx.clip();
+
+        if (indice === 0) {
+          // Escena final 1: Trineo lleno bajo cielo estrellado
+          const g1 = ctx.createLinearGradient(0, iy, 0, iy + ih);
+          g1.addColorStop(0, '#0c1638');
+          g1.addColorStop(1, '#254a85');
+          ctx.fillStyle = g1;
+          ctx.fillRect(ix, iy, iw, ih);
+
+          ctx.fillStyle = '#fff9c4';
+          ctx.beginPath();
+          ctx.arc(ix + 780, iy + 115, 52, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Trineo volador cargado de regalos
+          const fy = iy + 225 + Math.sin(juego.tiempoGlobal * 2.5) * 10;
+          ctx.fillStyle = '#ffd54f';
+          ctx.fillRect(ix + 330, fy + 62, 220, 8);
+          ctx.fillStyle = '#c62828';
+          trazarRectRedondeado(ix + 350, fy + 10, 175, 52, 18);
+          ctx.fill();
+          dibujarRegalo({ x: ix + 370, baseY: fy - 20, w: 36, h: 36, fase: 0, caja: '#2e7d32', cinta: '#ffd54f' });
+          dibujarRegalo({ x: ix + 425, baseY: fy - 24, w: 36, h: 36, fase: 1, caja: '#1e88e5', cinta: '#ffffff' });
+          dibujarChispa(ix + 495, fy + 22, 1.5, 1.5, 1, 0, false, true);
+        } else if (indice === 1) {
+          // Escena final 2: Niños felices junto al árbol y la chimenea
+          ctx.fillStyle = '#5c261d';
+          ctx.fillRect(ix, iy, iw, ih);
+          ctx.fillStyle = '#8c4c27';
+          ctx.fillRect(ix, iy + 305, iw, 90);
+
+          // Árbol grande y regalos
+          dibujarPinoSimple(ix + 250, iy + 310, 2.2, '#1b5e20', '#66bb6a');
+          dibujarEstrella(ix + 250, iy + 75, 5, 20, 8, '#ffd54f');
+          dibujarRegalo({ x: ix + 180, baseY: iy + 275, w: 36, h: 36, fase: 0, caja: '#e53935', cinta: '#ffd54f' });
+          dibujarRegalo({ x: ix + 270, baseY: iy + 275, w: 36, h: 36, fase: 1.2, caja: '#8e24aa', cinta: '#fff' });
+
+          // Dos niños estilizados celebrando
+          [ix + 540, ix + 670].forEach((nx, k) => {
+            const brinco = Math.abs(Math.sin(juego.tiempoGlobal * 4 + k)) * 16;
+            ctx.save();
+            ctx.translate(nx, iy + 305 - brinco);
+            ctx.fillStyle = k === 0 ? '#1e88e5' : '#ec407a';
+            trazarRectRedondeado(-18, -58, 36, 40, 12);
+            ctx.fill();
+            ctx.fillStyle = '#ffd7b5';
+            ctx.beginPath();
+            ctx.arc(0, -76, 18, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#263238';
+            ctx.beginPath();
+            ctx.arc(-6, -78, 2.5, 0, Math.PI * 2);
+            ctx.arc(6, -78, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#6d3b2e';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(0, -72, 6, 0.2, Math.PI - 0.2);
+            ctx.stroke();
+            ctx.restore();
+          });
+        } else {
+          // Escena final 3: Santa agradecido y Chispa con medalla de oro
+          const g3 = ctx.createLinearGradient(0, iy, 0, iy + ih);
+          g3.addColorStop(0, '#4d1924');
+          g3.addColorStop(1, '#8c2d2d');
+          ctx.fillStyle = g3;
+          ctx.fillRect(ix, iy, iw, ih);
+          ctx.fillStyle = '#6d3c1f';
+          ctx.fillRect(ix, iy + 315, iw, 80);
+
+          // Santa sonriente
+          ctx.save();
+          ctx.translate(ix + 380, iy + 315);
+          ctx.fillStyle = '#c62828';
+          trazarRectRedondeado(-40, -110, 80, 95, 32);
+          ctx.fill();
+          ctx.fillStyle = '#263238';
+          ctx.fillRect(-40, -58, 80, 11);
+          ctx.fillStyle = '#ffd54f';
+          ctx.fillRect(-9, -60, 18, 15);
+          ctx.fillStyle = '#ffe0bd';
+          ctx.beginPath();
+          ctx.arc(0, -132, 26, 0, Math.PI * 2);
+          ctx.fill();
+          // Barba blanca esponjosa
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(0, -112, 28, 0, Math.PI);
+          ctx.fill();
+          // Gorro de Santa
+          ctx.fillStyle = '#d32f2f';
+          ctx.beginPath();
+          ctx.moveTo(-26, -145);
+          ctx.lineTo(0, -195);
+          ctx.lineTo(26, -145);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          trazarRectRedondeado(-28, -152, 56, 12, 6);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(0, -196, 8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          // Chispa orgulloso con medalla dorada
+          dibujarChispa(ix + 585, iy + 315, 2.0, 2.0, -1, 0, false, true);
+          dibujarEstrella(ix + 585, iy + 252, 5, 14, 6, '#ffd54f');
+        }
+        ctx.restore();
+
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = '#ffd54f';
+        trazarRectRedondeado(ix, iy, iw, ih, 26);
+        ctx.stroke();
+
+        dibujarCajaNarrativa(TEXTOS_FINAL[indice], `Final ${indice + 1} de 3`, indice === 2);
+
+        const textoBoton = indice < 2 ? 'Siguiente ➔' : 'Jugar de nuevo';
+        dibujarBotonFestivo(ANCHO / 2 - 155, 626, 310, 60, textoBoton, '#2e7d32', '#43a047', avanzarFinal);
+      }
+
+      function dibujarCajaNarrativa(texto, etiqueta, mostrarPuntuacion = false) {
+        const bx = 140, by = 474, bw = ANCHO - 280, bh = 134;
+        ctx.fillStyle = 'rgba(10, 18, 40, 0.86)';
+        trazarRectRedondeado(bx, by, bw, bh, 20);
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#80d8ff';
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffd54f';
+        ctx.font = 'bold 20px Trebuchet MS, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(etiqueta, bx + 28, by + 32);
+
+        if (mostrarPuntuacion) {
+          ctx.textAlign = 'right';
+          ctx.fillStyle = '#69f0ae';
+          ctx.fillText(`Puntuación final: ${juego.puntosTotales}   |   Récord: ${juego.record}`, bx + bw - 28, by + 32);
+        }
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 24px Trebuchet MS, sans-serif';
+        envolverTexto(texto, ANCHO / 2, by + 72, bw - 70, 32);
+      }
+
+      function envolverTexto(texto, x, y, maxAncho, altoLinea) {
+        const palabras = texto.split(' ');
+        let linea = '';
+        let cursorY = y;
+        for (let i = 0; i < palabras.length; i++) {
+          const prueba = linea + palabras[i] + ' ';
+          if (ctx.measureText(prueba).width > maxAncho && i > 0) {
+            ctx.fillText(linea.trim(), x, cursorY);
+            linea = palabras[i] + ' ';
+            cursorY += altoLinea;
+          } else {
+            linea = prueba;
+          }
+        }
+        ctx.fillText(linea.trim(), x, cursorY);
+      }
+
+      // =========================================================================
+      // 11. INTERFACES: MENÚ, HUD, PAUSA, NIVEL COMPLETADO Y GAME OVER
+      // =========================================================================
+      function dibujarBotonFestivo(x, y, w, h, texto, colorBase, colorClaro, accion) {
+        botonesCanvas.push({ x, y, w, h, accion });
+
+        ctx.save();
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+        trazarRectRedondeado(x, y + 6, w, h, 18);
+        ctx.fill();
+
+        const grad = ctx.createLinearGradient(0, y, 0, y + h);
+        grad.addColorStop(0, colorClaro);
+        grad.addColorStop(1, colorBase);
+        ctx.fillStyle = grad;
+        trazarRectRedondeado(x, y, w, h, 18);
+        ctx.fill();
+
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#fff8e1';
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 28px Trebuchet MS, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(texto, x + w / 2, y + h / 2 + 1);
+        ctx.restore();
+      }
+
+      function dibujarMenuPrincipal() {
+        const grad = ctx.createLinearGradient(0, 0, 0, ALTO);
+        grad.addColorStop(0, '#102247');
+        grad.addColorStop(0.55, '#254e82');
+        grad.addColorStop(1, '#8ec5fc');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, ANCHO, ALTO);
+
+        // Colina nevada inferior
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(ANCHO / 2, ALTO + 100, 820, 230, 0, Math.PI, 0);
+        ctx.fill();
+
+        dibujarNieveOverlay();
+
+        // Pinos decorativos y Chispa en el menú
+        dibujarPinoSimple(190, 610, 1.8, '#1b5e20', '#ffffff');
+        dibujarPinoSimple(1090, 610, 1.8, '#1b5e20', '#ffffff');
+        dibujarChispa(345, 595, 2.2, 2.2, 1, juego.tiempoGlobal * 2.5, false, true);
+        dibujarRegalo({ x: 910, baseY: 545, w: 36, h: 36, fase: 0, caja: '#e53935', cinta: '#ffd54f' });
+
+        // Título festivo grande con sombra
+        ctx.save();
+        ctx.textAlign = 'center';
+        ctx.font = '900 72px Trebuchet MS, sans-serif';
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
+        ctx.fillText('Rescatando la Navidad', ANCHO / 2 + 4, 154);
+
+        const gradTitulo = ctx.createLinearGradient(0, 88, 0, 175);
+        gradTitulo.addColorStop(0, '#fff59d');
+        gradTitulo.addColorStop(0.5, '#ffca28');
+        gradTitulo.addColorStop(1, '#ff7043');
+        ctx.fillStyle = gradTitulo;
+        ctx.fillText('Rescatando la Navidad', ANCHO / 2, 150);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#ffffff';
+        ctx.strokeText('Rescatando la Navidad', ANCHO / 2, 150);
+
+        ctx.font = 'bold 26px Trebuchet MS, sans-serif';
+        ctx.fillStyle = '#e3f2fd';
+        ctx.fillText('¡Ayuda a Chispa a recuperar los regalos perdidos en 5 mundos mágicos!', ANCHO / 2, 212);
+        ctx.restore();
+
+        // Tarjeta de controles y récord
+        ctx.fillStyle = 'rgba(10, 22, 48, 0.78)';
+        trazarRectRedondeado(ANCHO / 2 - 280, 260, 560, 145, 22);
+        ctx.fill();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#ffd54f';
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffd54f';
+        ctx.font = 'bold 26px Trebuchet MS, sans-serif';
+        ctx.fillText(`Récord actual: ${juego.record} puntos`, ANCHO / 2, 305);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 20px Trebuchet MS, sans-serif';
+        ctx.fillText('Mover: Flechas o A / D   •   Saltar: Espacio, W o ↑', ANCHO / 2, 348);
+        ctx.fillText('Pisar alces: +3 pts   •   Regalos: +5 pts   •   Pausa: P', ANCHO / 2, 380);
+
+        // Botón Jugar grande
+        dibujarBotonFestivo(ANCHO / 2 - 155, 445, 310, 76, '¡Jugar!', '#2e7d32', '#4caf50', () => {
+          cambiarConFundido(() => {
+            iniciarNivel(0, false);
+            juego.estado = ESTADOS.JUGANDO;
+          });
+        });
+
+        // Botón de silenciar en esquina superior derecha
+        dibujarBotonAudio(ANCHO - 190, 24);
+      }
+
+      function dibujarBotonAudio(x, y) {
+        const sil = AudioNavidad.estaSilenciado();
+        const texto = sil ? '🔇 Música: OFF' : '🔊 Música: ON';
+        const colA = sil ? '#546e7a' : '#1976d2';
+        const colB = sil ? '#78909c' : '#42a5f5';
+        botonesCanvas.push({
+          x,
+          y,
+          w: 165,
+          h: 44,
+          accion: () => AudioNavidad.alternarSilencio()
+        });
+
+        ctx.save();
+        const grad = ctx.createLinearGradient(0, y, 0, y + 44);
+        grad.addColorStop(0, colB);
+        grad.addColorStop(1, colA);
+        ctx.fillStyle = grad;
+        trazarRectRedondeado(x, y, 165, 44, 14);
+        ctx.fill();
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 18px Trebuchet MS, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(texto, x + 82.5, y + 23);
+        ctx.restore();
+      }
+
+      function dibujarHUD() {
+        const nivel = juego.nivel;
+
+        // Barra superior semitransparente
+        ctx.save();
+        ctx.fillStyle = 'rgba(10, 18, 42, 0.72)';
+        trazarRectRedondeado(18, 16, ANCHO - 36, 74, 18);
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+        ctx.stroke();
+
+        // 5 corazones a la izquierda
+        for (let i = 0; i < VIDAS_MAXIMAS; i++) {
+          dibujarCorazon(54 + i * 38, 36, 28, i < juego.vidas);
+        }
+
+        // Nombre del nivel y barra de progreso "X / 90" en el centro
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffd54f';
+        ctx.font = 'bold 20px Trebuchet MS, sans-serif';
+        ctx.fillText(nivel.tema.nombre, ANCHO / 2 - 40, 38);
+
+        const barX = ANCHO / 2 - 190;
+        const barY = 50;
+        const barW = 300;
+        const barH = 26;
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+        trazarRectRedondeado(barX, barY, barW, barH, 13);
+        ctx.fill();
+
+        const progreso = Math.min(1, juego.puntosNivel / META_PUNTOS_NIVEL);
+        if (progreso > 0) {
+          const gradBar = ctx.createLinearGradient(barX, 0, barX + barW, 0);
+          if (progreso >= 1) {
+            gradBar.addColorStop(0, '#00e676');
+            gradBar.addColorStop(1, '#69f0ae');
+          } else {
+            gradBar.addColorStop(0, '#ffca28');
+            gradBar.addColorStop(1, '#ff7043');
+          }
+          ctx.fillStyle = gradBar;
+          trazarRectRedondeado(barX, barY, Math.max(22, barW * progreso), barH, 13);
+          ctx.fill();
+        }
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ffffff';
+        trazarRectRedondeado(barX, barY, barW, barH, 13);
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 17px Trebuchet MS, sans-serif';
+        ctx.fillText(`${juego.puntosNivel} / ${META_PUNTOS_NIVEL}`, barX + barW / 2, barY + 19);
+
+        // Total acumulado a la derecha de la barra
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#e3f2fd';
+        ctx.font = 'bold 20px Trebuchet MS, sans-serif';
+        ctx.fillText(`Total: ${juego.puntosTotales}`, 790, 44);
+        ctx.fillStyle = '#ffd54f';
+        ctx.font = 'bold 17px Trebuchet MS, sans-serif';
+        ctx.fillText(`Récord: ${juego.record}`, 790, 70);
+
+        // Botones de Pausa y Silencio en la esquina derecha
+        dibujarBotonAudio(ANCHO - 265, 31);
+
+        botonesCanvas.push({
+          x: ANCHO - 90,
+          y: 31,
+          w: 58,
+          h: 44,
+          accion: () => {
+            juego.estado = ESTADOS.PAUSA;
+          }
+        });
+        ctx.fillStyle = '#ef5350';
+        trazarRectRedondeado(ANCHO - 90, 31, 58, 44, 14);
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 20px Trebuchet MS, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('❚❚', ANCHO - 61, 60);
+
+        // Barra de tiempo restante del Bastón de Caramelo (parpadea en los últimos 2 s)
+        if (jugador.bastonTiempo > 0) {
+          const parpadeo = jugador.bastonTiempo > 2.0 || Math.floor(jugador.bastonTiempo * 10) % 2 === 0;
+          if (parpadeo) {
+            const bx = 24, by = 102, bw = 240, bh = 26;
+            ctx.fillStyle = 'rgba(10, 18, 42, 0.78)';
+            trazarRectRedondeado(bx, by, bw, bh, 13);
+            ctx.fill();
+
+            const pct = Math.max(0, jugador.bastonTiempo / DURACION_BASTON);
+            const gBaston = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+            gBaston.addColorStop(0, '#ff5252');
+            gBaston.addColorStop(0.35, '#ffca28');
+            gBaston.addColorStop(0.7, '#69f0ae');
+            gBaston.addColorStop(1, '#40c4ff');
+            ctx.fillStyle = gBaston;
+            trazarRectRedondeado(bx + 2, by + 2, Math.max(18, (bw - 4) * pct), bh - 4, 11);
+            ctx.fill();
+
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#ffffff';
+            trazarRectRedondeado(bx, by, bw, bh, 13);
+            ctx.stroke();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 14px Trebuchet MS, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(`Bastón mágico: ${jugador.bastonTiempo.toFixed(1)}s`, bx + bw / 2, by + 18);
+          }
+        }
+
+        // Barra de vida del Jefe con 5 marcas cuando está activo
+        const jefe = nivel.jefe;
+        if (jefe && jefe.activado && !jefe.derrotado) {
+          const jw = 420, jh = 54;
+          const jx = (ANCHO - jw) / 2, jy = 104;
+          ctx.fillStyle = 'rgba(12, 18, 38, 0.84)';
+          trazarRectRedondeado(jx, jy, jw, jh, 14);
+          ctx.fill();
+          ctx.lineWidth = 2.4;
+          ctx.strokeStyle = '#ff8a80';
+          ctx.stroke();
+
+          ctx.fillStyle = '#ffd54f';
+          ctx.font = 'bold 17px Trebuchet MS, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(jefe.nombre, ANCHO / 2, jy + 21);
+
+          // 5 marcas individuales de vida del jefe
+          const segW = 68, segH = 15, gap = 8;
+          const inicioSegX = ANCHO / 2 - (segW * 5 + gap * 4) / 2;
+          for (let s = 0; s < jefe.vidasMax; s++) {
+            const sx = inicioSegX + s * (segW + gap);
+            const sy = jy + 30;
+            ctx.fillStyle = s < jefe.vidas ? '#ff5252' : 'rgba(255,255,255,0.16)';
+            trazarRectRedondeado(sx, sy, segW, segH, 6);
+            ctx.fill();
+            ctx.lineWidth = 1.6;
+            ctx.strokeStyle = '#ffffff';
+            ctx.stroke();
+          }
+        }
+
+        // Cartel dramático de entrada del jefe ("¡Cuidado!")
+        if (jefe && jefe.avisoTimer > 0) {
+          const alfaAviso = Math.min(1, jefe.avisoTimer * 1.4);
+          ctx.save();
+          ctx.globalAlpha = alfaAviso;
+          ctx.fillStyle = 'rgba(183, 28, 28, 0.88)';
+          trazarRectRedondeado(ANCHO / 2 - 220, 185, 440, 74, 20);
+          ctx.fill();
+          ctx.lineWidth = 3.5;
+          ctx.strokeStyle = '#ffd54f';
+          ctx.stroke();
+
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#fff59d';
+          ctx.font = '900 32px Trebuchet MS, sans-serif';
+          ctx.fillText('¡Cuidado!', ANCHO / 2, 219);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 19px Trebuchet MS, sans-serif';
+          ctx.fillText(`¡Salta 5 veces sobre ${jefe.nombre}!`, ANCHO / 2, 246);
+          ctx.restore();
+        }
+
+        ctx.restore();
+      }
+
+      function dibujarOverlayModal(titulo, subtitulo, colorTitulo, textoBoton, accionBoton) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(7, 13, 30, 0.72)';
+        ctx.fillRect(0, 0, ANCHO, ALTO);
+
+        const mw = 640, mh = 340;
+        const mx = (ANCHO - mw) / 2, my = (ALTO - mh) / 2;
+
+        ctx.fillStyle = '#14264f';
+        trazarRectRedondeado(mx, my, mw, mh, 28);
+        ctx.fill();
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = '#ffd54f';
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.font = '900 50px Trebuchet MS, sans-serif';
+        ctx.fillStyle = colorTitulo;
+        ctx.fillText(titulo, ANCHO / 2, my + 86);
+
+        ctx.font = 'bold 24px Trebuchet MS, sans-serif';
+        ctx.fillStyle = '#ffffff';
+        envolverTexto(subtitulo, ANCHO / 2, my + 146, mw - 80, 34);
+
+        dibujarBotonFestivo(ANCHO / 2 - 150, my + 235, 300, 68, textoBoton, '#2e7d32', '#4caf50', accionBoton);
+        ctx.restore();
+      }
+
+      function dibujarNieveOverlay() {
+        ctx.save();
+        for (const copo of particulasAmbiente) {
+          ctx.fillStyle = `rgba(255, 255, 255, ${copo.alfa})`;
+          ctx.beginPath();
+          ctx.arc(copo.x, copo.y, copo.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 12. RENDERIZADO PRINCIPAL DEL MUNDO Y ESTADOS
+      // =========================================================================
+      function dibujarTransicionFundido() {
+        if (juego.transicionAlfa > 0.005) {
+          ctx.save();
+          ctx.fillStyle = `rgba(9, 14, 28, ${juego.transicionAlfa})`;
+          ctx.fillRect(0, 0, ANCHO, ALTO);
+          ctx.restore();
+        }
+      }
+
+      function renderizar() {
+        botonesCanvas.length = 0;
+
+        if (juego.estado === ESTADOS.INTRO) {
+          dibujarEscenaIntro(juego.escenaIntro);
+          dibujarTransicionFundido();
+          return;
+        }
+        if (juego.estado === ESTADOS.MENU) {
+          dibujarMenuPrincipal();
+          dibujarTransicionFundido();
+          return;
+        }
+        if (juego.estado === ESTADOS.FINAL) {
+          dibujarEscenaFinal(juego.escenaFinal);
+          dibujarTransicionFundido();
+          return;
+        }
+
+        const nivel = juego.nivel;
+        const camX = juego.camaraX;
+
+        // Ligera sacudida de cámara al recibir daño o pisar alces/jefes
+        const sx = juego.sacudida > 0 ? (Math.random() - 0.5) * 14 * (juego.sacudida / 0.32) : 0;
+        const sy = juego.sacudida > 0 ? (Math.random() - 0.5) * 14 * (juego.sacudida / 0.32) : 0;
+
+        ctx.save();
+        ctx.translate(sx, sy);
+
+        // 1. Fondo, 3 capas parallax, niebla e iluminación ambiental
+        dibujarFondoNivel(nivel.tema, camX);
+
+        // 2. Nieve cayendo detrás del primer plano
+        dibujarNieveOverlay();
+
+        // 3. Mundo desplazado por cámara
+        ctx.save();
+        ctx.translate(-camX, 0);
+
+        // Decoraciones del suelo
+        for (const dec of nivel.decoraciones) {
+          if (dec.x > camX - 180 && dec.x < camX + ANCHO + 180) {
+            dibujarDecoracion(dec);
+          }
+        }
+
+        // Plataformas, suelo y topes altos
+        for (const plat of nivel.plataformas) {
+          if (plat.x + plat.w > camX - 60 && plat.x < camX + ANCHO + 60) {
+            dibujarPlataforma(plat, nivel.tema);
+          }
+        }
+
+        // Banderín y Meta
+        dibujarBanderin(nivel.banderin);
+        dibujarMeta(nivel.meta);
+
+        // Regalos sin recoger
+        for (const reg of nivel.regalos) {
+          if (!reg.recogido && reg.x > camX - 80 && reg.x < camX + ANCHO + 80) {
+            dibujarRegalo(reg);
+          }
+        }
+
+        // Bastones de Caramelo (Power-up)
+        for (const baston of nivel.bastones) {
+          if (!baston.recogido && baston.x > camX - 80 && baston.x < camX + ANCHO + 80) {
+            dibujarBaston(baston);
+          }
+        }
+
+        // Alces patrullando (con bufanda y campanita propia del nivel)
+        for (const alce of nivel.alces) {
+          if (alce.vivo && alce.x > camX - 100 && alce.x < camX + ANCHO + 100) {
+            dibujarAlce(alce, nivel.tema);
+          }
+        }
+
+        // Jefe Final de nivel y sus proyectiles
+        if (nivel.jefe && !nivel.jefe.derrotado && nivel.jefe.x > camX - 180 && nivel.jefe.x < camX + ANCHO + 180) {
+          dibujarJefe(nivel.jefe);
+        }
+        for (const pr of nivel.proyectilesJefe) {
+          dibujarProyectilJefe(pr);
+        }
+
+        // Chispa (parpadea cuando está invencible tras recibir daño)
+        const visible = jugador.invencible <= 0 || Math.floor(jugador.invencible * 14) % 2 === 0;
+        if (visible) {
+          dibujarChispa(
+            jugador.x + jugador.w / 2,
+            jugador.y + jugador.h,
+            jugador.escalaX,
+            jugador.escalaY,
+            jugador.dir,
+            jugador.faseCarrera,
+            !jugador.enSuelo,
+            true,
+            {
+              inclinacion: jugador.inclinacion,
+              respiracion: jugador.respiracion,
+              gorroX: jugador.gorroX,
+              gorroY: jugador.gorroY,
+              bufandaFase: jugador.bufandaFase,
+              alturaSuelo: Math.max(0, ALTURA_SUELO - (jugador.y + jugador.h)),
+              bastonTiempo: jugador.bastonTiempo
+            }
+          );
+        }
+
+        // Partículas de efectos (estrellas, nieve, confeti y regalitos de jefe)
+        for (const p of particulasEfecto) {
+          const alfa = Math.max(0, p.vida / p.vidaMax);
+          ctx.save();
+          ctx.globalAlpha = alfa;
+          if (p.esRegalito) {
+            ctx.fillStyle = p.color;
+            trazarRectRedondeado(p.x - 8, p.y - 8, 16, 16, 3);
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(p.x - 2, p.y - 8, 4, 16);
+            ctx.fillRect(p.x - 8, p.y - 2, 16, 4);
+          } else if (p.estrella) {
+            dibujarEstrella(p.x, p.y, 4, p.r * 1.6, p.r * 0.6, p.color);
+          } else {
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        // Textos flotantes "+5", "+3" y "+10"
+        ctx.textAlign = 'center';
+        ctx.font = '900 26px Trebuchet MS, sans-serif';
+        for (const t of textosFlotantes) {
+          ctx.save();
+          ctx.globalAlpha = Math.min(1, t.vida * 1.5);
+          ctx.lineWidth = 5;
+          ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
+          ctx.strokeText(t.texto, t.x, t.y);
+          ctx.fillStyle = t.color;
+          ctx.fillText(t.texto, t.x, t.y);
+          ctx.restore();
+        }
+
+        ctx.restore();
+        ctx.restore();
+
+        // 4. Interfaz HUD superior
+        dibujarHUD();
+
+        // 5. Pantallas superpuestas según estado
+        if (juego.estado === ESTADOS.PAUSA) {
+          dibujarOverlayModal(
+            'Juego en Pausa',
+            'Tómate un respiro navideño. Pulsa P o el botón para continuar.',
+            '#80d8ff',
+            'Reanudar',
+            () => {
+              juego.estado = ESTADOS.JUGANDO;
+            }
+          );
+        } else if (juego.estado === ESTADOS.NIVEL_COMPLETADO) {
+          dibujarOverlayModal(
+            '¡Nivel completado!',
+            `Puntos en este nivel: ${juego.puntosNivel}  •  Total acumulado: ${juego.puntosTotales}`,
+            '#69f0ae',
+            'Siguiente nivel ➔',
+            siguienteNivel
+          );
+        } else if (juego.estado === ESTADOS.GAME_OVER) {
+          dibujarOverlayModal(
+            '¡Oh no, sin corazones!',
+            `¡No te rindas! Chispa puede volver a intentar ${nivel.tema.nombre}.`,
+            '#ff8a80',
+            'Reintentar nivel',
+            reintentarNivel
+          );
+        }
+
+        dibujarTransicionFundido();
+      }
+
+      // =========================================================================
+      // 13. BUCLE PRINCIPAL CON REQUESTANIMATIONFRAME Y DELTA TIME
+      // =========================================================================
+      let ultimoTiempo = performance.now();
+
+      function buclePrincipal(ahora) {
+        const dtCrudo = (ahora - ultimoTiempo) / 1000;
+        ultimoTiempo = ahora;
+        // Limitar dt a 50ms para evitar saltos bruscos al cambiar de pestaña
+        const dt = Math.min(0.05, Math.max(0, dtCrudo));
+
+        actualizarJuego(dt);
+        renderizar();
+
+        requestAnimationFrame(buclePrincipal);
+      }
+
+      // Inicialización del juego
+      inicializarNieve();
+      iniciarNivel(0, false);
+      requestAnimationFrame(buclePrincipal);
+    })();
+  </script>
+</body>
+</html>

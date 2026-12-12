@@ -404,6 +404,24 @@
           });
         }
 
+        // Campanita cálida al recoger un corazón
+        function sonidoCorazon() {
+          inicializar();
+          tocarTono(659.25, 0.16, 'sine', 0.3, sfxGain, 0);
+          tocarTono(880.0, 0.18, 'sine', 0.3, sfxGain, 0.08);
+          tocarTono(1318.5, 0.3, 'triangle', 0.26, sfxGain, 0.16);
+        }
+
+        // Acorde acogedor al calentarse en la estación de descanso
+        function sonidoEstacion() {
+          inicializar();
+          const notas = [392.0, 523.25, 659.25, 783.99, 1046.5];
+          notas.forEach((f, i) => {
+            tocarTono(f, 0.4, 'sine', 0.24, sfxGain, i * 0.09);
+            tocarTono(f / 2, 0.45, 'triangle', 0.14, sfxGain, i * 0.09);
+          });
+        }
+
         // Avanza el secuenciador de música de fondo durante el juego
         function actualizarMusica(dt, activa) {
           if (!activa || !audioCtx || silenciado || audioCtx.state !== 'running') return;
@@ -444,6 +462,8 @@
           sonidoAlertaJefe,
           sonidoGolpeJefe,
           sonidoJefeDerrotado,
+          sonidoCorazon,
+          sonidoEstacion,
           actualizarMusica
         };
       })();
@@ -733,19 +753,28 @@
           });
         }
 
-        // Segmentos de suelo con huecos cómodos y arena amplia para el jefe al final
-        const segmentosSuelo = [
-          { x: 0, w: 740 },
-          { x: 870, w: 660 },
-          { x: 1665, w: 720 },
-          { x: 2520, w: 800 }, // Zona del punto de control
-          { x: 3455, w: 760 },
-          { x: 4350, w: 1430 } // Entrada al jefe + arena (4620..5690) + meta
-        ];
+        // Suelo continuo (sin huecos): una sola pieza de punta a punta del nivel
+        agregarPlataforma(0, ALTURA_SUELO, longitud, 150, true, false);
 
-        segmentosSuelo.forEach((seg) => {
-          agregarPlataforma(seg.x, ALTURA_SUELO, seg.w, 150, true, false);
+        // Montículos de nieve bajos que sustituyen a los antiguos huecos (se saltan o se rodean)
+        [770, 1562, 2418, 3358, 4252].forEach((mx, k) => {
+          plataformas.push({
+            x: mx,
+            y: ALTURA_SUELO - 42,
+            w: 78 + (k % 2) * 10,
+            h: 42,
+            esSuelo: false,
+            esParedAlta: false,
+            esMonticulo: true
+          });
         });
+
+        // Zonas de hielo resbaladizo: no hacen daño, solo cuesta más frenar
+        const hielos = [
+          { x: 1000, w: 190 },
+          { x: 2560, w: 230 },
+          { x: 3560, w: 200 }
+        ];
 
         // Plataformas altas: todas garantizan >= 152 px de espacio libre debajo (>= 3x altura de Chispa)
         // y nunca se solapan horizontalmente para mantener salida libre por ambos lados
@@ -898,9 +927,30 @@
           });
         }
 
+        // Corazones sueltos para recuperar vidas (uno sobre un montículo, uno en ruta alta, uno antes del jefe)
+        const corazones = [
+          { x: 2436, y: ALTURA_SUELO - 130, w: 32, h: 32, recogido: false, fase: 0 },
+          { x: plataformasAltas[6].x + 120, y: plataformasAltas[6].y - 54, w: 32, h: 32, recogido: false, fase: 1.4 },
+          { x: 4350, y: ALTURA_SUELO - 54, w: 32, h: 32, recogido: false, fase: 2.6 }
+        ];
+
+        // Estación de descanso (fogata con chocolate caliente) justo antes de la arena del jefe
+        const estacion = {
+          x: 4510,
+          y: ALTURA_SUELO - 74,
+          w: 84,
+          h: 74,
+          usada: false,
+          anim: 0,
+          avisoCd: 0
+        };
+
         return {
           tema,
           longitud,
+          hielos,
+          corazones,
+          estacion,
           plataformas,
           regalos,
           alces,
@@ -1347,8 +1397,10 @@
           }
         }
 
-        // Movimiento horizontal suave
-        const acel = jugador.enSuelo ? ACELERACION_SUELO : ACELERACION_AIRE;
+        // Movimiento horizontal suave (más resbaladizo sobre el hielo)
+        const centroJugador = jugador.x + jugador.w / 2;
+        const enHielo = jugador.enSuelo && nivel.hielos.some((h) => centroJugador >= h.x && centroJugador <= h.x + h.w);
+        const acel = (jugador.enSuelo ? ACELERACION_SUELO : ACELERACION_AIRE) * (enHielo ? 0.45 : 1);
         if (entrada.izquierda && !entrada.derecha) {
           jugador.vx -= acel * dt;
           jugador.dir = -1;
@@ -1356,7 +1408,7 @@
           jugador.vx += acel * dt;
           jugador.dir = 1;
         } else {
-          const frenado = (jugador.enSuelo ? FRICCION_SUELO : FRICCION_SUELO * 0.45) * dt;
+          const frenado = (jugador.enSuelo ? FRICCION_SUELO : FRICCION_SUELO * 0.45) * (enHielo ? 0.14 : 1) * dt;
           if (Math.abs(jugador.vx) <= frenado) {
             jugador.vx = 0;
           } else {
@@ -1514,6 +1566,35 @@
           }
         }
 
+        // Recoger corazones sueltos (solo si falta alguno; si no, se quedan esperando)
+        for (const cor of nivel.corazones) {
+          if (cor.recogido) continue;
+          if (juego.vidas < VIDAS_MAXIMAS && solapan(jugador, cor)) {
+            cor.recogido = true;
+            juego.vidas = Math.min(VIDAS_MAXIMAS, juego.vidas + 1);
+            AudioNavidad.sonidoCorazon();
+            agregarTextoFlotante(cor.x + cor.w / 2, cor.y - 10, '¡+1 corazón!', '#ff80ab');
+            emitirChispas(cor.x + cor.w / 2, cor.y + cor.h / 2, 16, ['#ff5252', '#ff80ab', '#ffffff']);
+          }
+        }
+
+        // Estación de descanso: recarga todos los corazones una sola vez
+        const estacion = nivel.estacion;
+        estacion.anim += dt;
+        estacion.avisoCd = Math.max(0, estacion.avisoCd - dt);
+        if (!estacion.usada && solapan(jugador, estacion)) {
+          if (juego.vidas < VIDAS_MAXIMAS) {
+            estacion.usada = true;
+            juego.vidas = VIDAS_MAXIMAS;
+            AudioNavidad.sonidoEstacion();
+            agregarTextoFlotante(estacion.x + estacion.w / 2, estacion.y - 40, '¡Corazones recargados!', '#ff80ab');
+            emitirChispas(estacion.x + estacion.w / 2, estacion.y + 20, 28, ['#ff5252', '#ffca28', '#ff80ab', '#ffffff']);
+          } else if (estacion.avisoCd <= 0) {
+            estacion.avisoCd = 2.5;
+            agregarTextoFlotante(estacion.x + estacion.w / 2, estacion.y - 40, '¡Ya tienes todos los corazones!', '#b3e5fc');
+          }
+        }
+
         // Recoger Bastón de Caramelo (8s invencibilidad arcoíris)
         for (const baston of nivel.bastones) {
           if (baston.recogido) continue;
@@ -1596,6 +1677,10 @@
           jugador.respawnY = ALTURA_SUELO - jugador.h;
           AudioNavidad.sonidoBanderin();
           agregarTextoFlotante(banderin.x + 22, banderin.y - 14, '¡Punto de control!', '#80d8ff');
+          if (juego.vidas < VIDAS_MAXIMAS) {
+            juego.vidas += 1;
+            agregarTextoFlotante(banderin.x + 22, banderin.y - 44, '¡+1 corazón!', '#ff80ab');
+          }
           emitirChispas(banderin.x + 22, banderin.y + 20, 18, ['#ff5252', '#ffd54f', '#ffffff']);
         }
         if (banderin.activado && banderin.anim < 1) {
@@ -3062,6 +3147,11 @@
       function dibujarPlataforma(plat, tema) {
         const { x, y, w, h, esSuelo } = plat;
 
+        if (plat.esMonticulo) {
+          dibujarMonticulo(plat, tema);
+          return;
+        }
+
         ctx.save();
         // Sombra proyectada bajo plataformas flotantes
         if (!esSuelo) {
@@ -3085,7 +3175,11 @@
         ctx.clip();
 
         ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
-        for (let tx = x + 18; tx < x + w - 20; tx += 46) {
+        // Solo se dibuja la parte visible (el suelo ahora mide todo el nivel)
+        const vx0 = Math.max(x, juego.camaraX - 120);
+        const vx1 = Math.min(x + w, juego.camaraX + ANCHO + 120);
+        const txInicio = x + 18 + Math.max(0, Math.floor((vx0 - x - 18) / 46)) * 46;
+        for (let tx = txInicio; tx < Math.min(x + w - 20, vx1); tx += 46) {
           if (tema.id === 4) {
             // Facetas de hielo brillante
             ctx.beginPath();
@@ -3128,14 +3222,16 @@
         // Capa de nieve acumulada arriba con ondas suaves
         ctx.fillStyle = tema.nieveSombra;
         ctx.beginPath();
-        ctx.moveTo(x - 2, y + 12);
-        for (let sx = x; sx <= x + w; sx += 24) {
+        const sxInicio = x + Math.max(0, Math.floor((vx0 - x) / 24)) * 24;
+        const sxFin = Math.min(x + w, vx1);
+        ctx.moveTo(sxInicio - 2, y + 12);
+        for (let sx = sxInicio; sx <= sxFin; sx += 24) {
           const caida = 14 + Math.sin(sx * 0.11) * 5;
           ctx.lineTo(sx, y + caida);
         }
-        ctx.lineTo(x + w + 2, y + 12);
-        ctx.lineTo(x + w + 2, y);
-        ctx.lineTo(x - 2, y);
+        ctx.lineTo(sxFin + 2, y + 12);
+        ctx.lineTo(sxFin + 2, y);
+        ctx.lineTo(sxInicio - 2, y);
         ctx.closePath();
         ctx.fill();
 
@@ -3226,6 +3322,186 @@
           dibujarEngranaje(0, -34, 30, 8, juego.tiempoGlobal * 0.9, '#ffb300');
         }
 
+        ctx.restore();
+      }
+
+      // Montículo de nieve bajo (obstáculo que se salta)
+      function dibujarMonticulo(plat, tema) {
+        const { x, y, w, h } = plat;
+        ctx.save();
+        ctx.fillStyle = 'rgba(8, 15, 35, 0.28)';
+        ctx.beginPath();
+        ctx.ellipse(x + w / 2 + 4, y + h + 1, w * 0.6, 6, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        const grad = ctx.createLinearGradient(0, y, 0, y + h);
+        grad.addColorStop(0, tema.nieveColor);
+        grad.addColorStop(1, tema.nieveSombra);
+        ctx.fillStyle = grad;
+        trazarRectRedondeado(x - 4, y - 2, w + 8, h + 3, 22);
+        ctx.fill();
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = 'rgba(120, 170, 215, 0.75)';
+        ctx.stroke();
+
+        // Brillos y huellitas de nieve
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.beginPath();
+        ctx.ellipse(x + w * 0.3, y + 8, 9, 3.5, -0.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(120, 170, 215, 0.35)';
+        ctx.beginPath();
+        ctx.arc(x + w * 0.62, y + 24, 3, 0, Math.PI * 2);
+        ctx.arc(x + w * 0.74, y + 30, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Zonas de hielo resbaladizo sobre el suelo
+      function dibujarHielos(nivel, camX) {
+        for (const h of nivel.hielos) {
+          if (h.x + h.w < camX - 40 || h.x > camX + ANCHO + 40) continue;
+          ctx.save();
+          const g = ctx.createLinearGradient(h.x, 0, h.x + h.w, 0);
+          g.addColorStop(0, 'rgba(150, 228, 255, 0.92)');
+          g.addColorStop(0.5, 'rgba(225, 250, 255, 0.98)');
+          g.addColorStop(1, 'rgba(150, 228, 255, 0.92)');
+          ctx.fillStyle = g;
+          trazarRectRedondeado(h.x, ALTURA_SUELO - 3, h.w, 9, 4);
+          ctx.fill();
+          ctx.lineWidth = 1.6;
+          ctx.strokeStyle = '#ffffff';
+          ctx.stroke();
+
+          // Destellos que recorren el hielo
+          const brillo = (juego.tiempoGlobal * 90) % (h.w + 40);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.moveTo(h.x + brillo - 20, ALTURA_SUELO + 4);
+          ctx.lineTo(h.x + brillo - 6, ALTURA_SUELO - 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Corazón suelto que flota y brilla (apagado si ya tienes todos los corazones)
+      function dibujarCorazonSuelto(cor) {
+        const flot = Math.sin(juego.tiempoGlobal * 3.6 + cor.fase) * 5;
+        const cx = cor.x + cor.w / 2;
+        const cy = cor.y + cor.h / 2 + flot;
+        ctx.save();
+        ctx.globalAlpha = juego.vidas >= VIDAS_MAXIMAS ? 0.5 : 1;
+        const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, 34);
+        g.addColorStop(0, 'rgba(255, 120, 160, 0.55)');
+        g.addColorStop(1, 'rgba(255, 120, 160, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 34, 0, Math.PI * 2);
+        ctx.fill();
+        const latido = 1 + Math.sin(juego.tiempoGlobal * 6 + cor.fase) * 0.06;
+        ctx.translate(cx, cy);
+        ctx.scale(latido, latido);
+        dibujarCorazon(0, -14, 30, true);
+        ctx.restore();
+      }
+
+      // Estación de descanso: fogata acogedora con taza de chocolate caliente
+      function dibujarEstacion(est) {
+        const cx = est.x + est.w / 2;
+        const base = ALTURA_SUELO;
+        const t = est.anim;
+        const viva = est.usada ? 0.55 : 1;
+
+        ctx.save();
+        // Resplandor cálido
+        const g = ctx.createRadialGradient(cx, base - 24, 6, cx, base - 24, 90);
+        g.addColorStop(0, `rgba(255, 170, 70, ${0.5 * viva})`);
+        g.addColorStop(1, 'rgba(255, 170, 70, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(cx, base - 24, 90, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Troncos cruzados
+        ctx.fillStyle = '#6d4c41';
+        ctx.strokeStyle = '#3e2723';
+        ctx.lineWidth = 2;
+        [-0.35, 0.35].forEach((ang) => {
+          ctx.save();
+          ctx.translate(cx, base - 8);
+          ctx.rotate(ang);
+          trazarRectRedondeado(-30, -6, 60, 12, 5);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        });
+
+        // Piedras alrededor
+        ctx.fillStyle = '#90a4ae';
+        ctx.strokeStyle = '#546e7a';
+        [-34, -18, 18, 34].forEach((px) => {
+          ctx.beginPath();
+          ctx.ellipse(cx + px, base - 4, 8, 6, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        });
+
+        // Llamas animadas
+        [-1, 0, 1].forEach((k) => {
+          const alto = (34 + Math.sin(t * 8 + k * 2) * 8 - Math.abs(k) * 8) * viva;
+          const fx = cx + k * 12;
+          ctx.fillStyle = '#ff7043';
+          ctx.beginPath();
+          ctx.moveTo(fx - 9, base - 10);
+          ctx.quadraticCurveTo(fx - 11, base - 10 - alto * 0.6, fx, base - 10 - alto);
+          ctx.quadraticCurveTo(fx + 11, base - 10 - alto * 0.6, fx + 9, base - 10);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#ffca28';
+          ctx.beginPath();
+          ctx.moveTo(fx - 4, base - 10);
+          ctx.quadraticCurveTo(fx - 5, base - 10 - alto * 0.4, fx, base - 10 - alto * 0.62);
+          ctx.quadraticCurveTo(fx + 5, base - 10 - alto * 0.4, fx + 4, base - 10);
+          ctx.closePath();
+          ctx.fill();
+        });
+
+        // Taza de chocolate caliente con vapor
+        const tx = cx + 52;
+        ctx.fillStyle = '#fafafa';
+        ctx.strokeStyle = '#b0bec5';
+        ctx.lineWidth = 2;
+        trazarRectRedondeado(tx - 11, base - 28, 22, 24, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(tx + 12, base - 17, 7, -Math.PI / 2, Math.PI / 2);
+        ctx.stroke();
+        ctx.fillStyle = '#6d4c41';
+        ctx.fillRect(tx - 9, base - 27, 18, 5);
+        ctx.strokeStyle = `rgba(255, 255, 255, ${0.65 * viva})`;
+        ctx.lineWidth = 2.4;
+        [-4, 4].forEach((o, i) => {
+          ctx.beginPath();
+          ctx.moveTo(tx + o, base - 32);
+          ctx.quadraticCurveTo(tx + o + 6 * Math.sin(t * 3 + i), base - 42, tx + o, base - 52);
+          ctx.stroke();
+        });
+
+        // Cartel
+        ctx.textAlign = 'center';
+        ctx.font = 'bold 17px Trebuchet MS, sans-serif';
+        const texto = est.usada ? 'Descanso usado' : '¡Descanso!';
+        const ancho = ctx.measureText(texto).width + 26;
+        ctx.fillStyle = 'rgba(10, 18, 42, 0.78)';
+        trazarRectRedondeado(cx - ancho / 2, base - 106, ancho, 28, 12);
+        ctx.fill();
+        ctx.strokeStyle = est.usada ? '#90a4ae' : '#ff80ab';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = est.usada ? '#cfd8dc' : '#ffffff';
+        ctx.fillText(texto, cx, base - 86);
         ctx.restore();
       }
 
@@ -4084,6 +4360,15 @@
         for (const plat of nivel.plataformas) {
           if (plat.x + plat.w > camX - 60 && plat.x < camX + ANCHO + 60) {
             dibujarPlataforma(plat, nivel.tema);
+          }
+        }
+
+        // Hielo resbaladizo, estación de descanso y corazones sueltos
+        dibujarHielos(nivel, camX);
+        dibujarEstacion(nivel.estacion);
+        for (const cor of nivel.corazones) {
+          if (!cor.recogido && cor.x > camX - 80 && cor.x < camX + ANCHO + 80) {
+            dibujarCorazonSuelto(cor);
           }
         }
 

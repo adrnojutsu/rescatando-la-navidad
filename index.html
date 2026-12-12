@@ -95,6 +95,13 @@
       background: radial-gradient(circle at 30% 30%, rgba(255, 110, 110, 0.65), rgba(180, 30, 45, 0.78));
     }
 
+    .boton-tactil.bola {
+      width: 84px;
+      height: 84px;
+      font-size: 34px;
+      background: radial-gradient(circle at 30% 30%, rgba(190, 235, 255, 0.75), rgba(25, 110, 190, 0.82));
+    }
+
     .boton-tactil.activo {
       transform: scale(0.92);
       filter: brightness(1.25);
@@ -110,6 +117,11 @@
         width: 76px;
         height: 76px;
         font-size: 15px;
+      }
+      .boton-tactil.bola {
+        width: 70px;
+        height: 70px;
+        font-size: 28px;
       }
       #controles-tactiles {
         padding: 12px 14px;
@@ -128,6 +140,7 @@
         <button class="boton-tactil" id="btn-der" type="button" aria-label="Mover a la derecha">▶</button>
       </div>
       <div class="grupo-tactil">
+        <button class="boton-tactil bola" id="btn-bola" type="button" aria-label="Lanzar bola de nieve">❄</button>
         <button class="boton-tactil saltar" id="btn-salto" type="button" aria-label="Saltar">SALTAR</button>
       </div>
     </div>
@@ -151,6 +164,10 @@
       const META_PUNTOS_NIVEL = 90;
       const VIDAS_MAXIMAS = 5;
       const DURACION_BASTON = 8.0;
+      const MUNICION_INICIAL = 10;
+      const MUNICION_MAXIMA = 15;
+      const TIEMPO_ENTRE_BOLAS = 0.4;   // Espera entre lanzamientos
+      const BOLAS_POR_MONTON = 5;       // Recarga de cada montoncito de nieve
       const CLAVE_RECORD = 'rescatando_la_navidad_record_v1';
 
       // Parámetros físicos suaves y amigables para niños
@@ -404,6 +421,33 @@
           });
         }
 
+        // Whoosh suave al lanzar una bola de nieve
+        function sonidoLanzar() {
+          inicializar();
+          tocarTono(520, 0.09, 'triangle', 0.2, sfxGain, 0, 300);
+          tocarTono(980, 0.05, 'sine', 0.1, sfxGain, 0.02);
+        }
+
+        // Golpecito de nieve al impactar
+        function sonidoImpactoNieve() {
+          inicializar();
+          tocarTono(260, 0.09, 'triangle', 0.22, sfxGain, 0, 140);
+          tocarTono(1318.5, 0.1, 'sine', 0.13, sfxGain, 0.02);
+        }
+
+        // Cristalitos al congelar un alce
+        function sonidoHielo() {
+          inicializar();
+          [1568, 1976, 2349].forEach((f, i) => tocarTono(f, 0.16, 'sine', 0.16, sfxGain, i * 0.05));
+        }
+
+        // Clic alegre al recoger un montoncito de nieve
+        function sonidoRecarga() {
+          inicializar();
+          tocarTono(784, 0.08, 'sine', 0.24, sfxGain, 0);
+          tocarTono(1046.5, 0.12, 'sine', 0.24, sfxGain, 0.07);
+        }
+
         // Campanita cálida al recoger un corazón
         function sonidoCorazon() {
           inicializar();
@@ -464,6 +508,10 @@
           sonidoJefeDerrotado,
           sonidoCorazon,
           sonidoEstacion,
+          sonidoLanzar,
+          sonidoImpactoNieve,
+          sonidoHielo,
+          sonidoRecarga,
           actualizarMusica
         };
       })();
@@ -480,6 +528,9 @@
         tactilIzq: false,
         tactilDer: false,
         tactilSalto: false,
+        tactilBola: false,
+        bolaRecienPresionada: false,
+        teclaBolaAntes: false,
         esDispositivoTactil: ('ontouchstart' in window || navigator.maxTouchPoints > 0),
         teclas: {}
       };
@@ -493,6 +544,11 @@
         entrada.saltoRecienPresionado = saltoActual && !entrada.teclaSaltoAntes;
         entrada.saltoMantenido = saltoActual;
         entrada.teclaSaltoAntes = saltoActual;
+
+        // Tecla B (o botón táctil) para lanzar bolas de nieve: un lanzamiento por pulsación
+        const bolaActual = !!(entrada.teclas['KeyB'] || entrada.tactilBola);
+        entrada.bolaRecienPresionada = bolaActual && !entrada.teclaBolaAntes;
+        entrada.teclaBolaAntes = bolaActual;
       }
 
       window.addEventListener('keydown', (e) => {
@@ -591,6 +647,7 @@
       enlazarBotonTactil(document.getElementById('btn-izq'), 'tactilIzq');
       enlazarBotonTactil(document.getElementById('btn-der'), 'tactilDer');
       enlazarBotonTactil(document.getElementById('btn-salto'), 'tactilSalto');
+      enlazarBotonTactil(document.getElementById('btn-bola'), 'tactilBola');
 
       // =========================================================================
       // 4. DEFINICIÓN DE LOS 5 NIVELES Y GENERACIÓN DE ESCENARIOS
@@ -733,7 +790,12 @@
         }
 
         function agregarAlce(x, yBase, minX, maxX, velocidad, tipo = 'normal') {
+          // Los alces voladores vuelan siempre a una altura que no choca con el suelo
+          if (tipo === 'volador') yBase = Math.min(yBase, ALTURA_SUELO - 130);
           alces.push({
+            golpes: 0,          // Bolas de nieve recibidas (2 eliminan al alce)
+            congelado: 0,       // Segundos que sigue congelado (quieto e inofensivo)
+            cascoRoto: false,   // El casco de hielo se rompe con la primera bola
             x,
             y: yBase - 52,
             baseY: yBase - 52,
@@ -856,12 +918,13 @@
 
         // 8 alces por nivel (24 pts) con dificultad progresiva
         const velBase = 84 + indice * 16;
+        // 'casco' = alce con casco de hielo (no se pisa hasta romperle el casco con una bola de nieve)
         const tiposPorNivel = [
           ['normal', 'normal', 'normal', 'normal', 'normal', 'normal', 'normal', 'normal'],
-          ['normal', 'saltarin', 'normal', 'saltarin', 'normal', 'normal', 'saltarin', 'normal'],
-          ['normal', 'saltarin', 'volador', 'normal', 'saltarin', 'volador', 'normal', 'saltarin'],
-          ['saltarin', 'normal', 'volador', 'saltarin', 'volador', 'normal', 'volador', 'saltarin'],
-          ['saltarin', 'volador', 'saltarin', 'volador', 'saltarin', 'normal', 'volador', 'saltarin']
+          ['normal', 'saltarin', 'normal', 'casco', 'normal', 'normal', 'saltarin', 'casco'],
+          ['normal', 'saltarin', 'volador', 'casco', 'saltarin', 'volador', 'normal', 'casco'],
+          ['saltarin', 'casco', 'volador', 'saltarin', 'volador', 'casco', 'volador', 'saltarin'],
+          ['casco', 'volador', 'saltarin', 'volador', 'casco', 'normal', 'volador', 'saltarin']
         ][indice];
 
         const patrullasAlces = [
@@ -905,8 +968,9 @@
           vy: 0,
           velBase: datosJefes.vel,
           dir: -1,
-          vidas: 5,
-          vidasMax: 5,
+          vidas: 10,      // Pisotón quita 2 y bola de nieve quita 1
+          vidasMax: 10,
+          invul: 0,
           activado: false,
           derrotado: false,
           arenaMinX: 4620,
@@ -926,6 +990,16 @@
             escala: 0.85 + ((dx * 7) % 30) / 100
           });
         }
+
+        // Montoncitos de nieve para recargar bolas (reaparecen a los 15 s); los dos últimos están en la arena del jefe
+        const montonesNieve = [560, 1290, 2110, 3050, 3920, 4790, 5390].map((mx) => ({
+          x: mx,
+          y: ALTURA_SUELO - 34,
+          w: 48,
+          h: 34,
+          disponible: true,
+          reaparece: 0
+        }));
 
         // Corazones sueltos para recuperar vidas (uno sobre un montículo, uno en ruta alta, uno antes del jefe)
         const corazones = [
@@ -951,6 +1025,8 @@
           hielos,
           corazones,
           estacion,
+          montonesNieve,
+          bolas: [],
           plataformas,
           regalos,
           alces,
@@ -1099,7 +1175,9 @@
         respawnX: 110,
         respawnY: ALTURA_SUELO - 50,
         ultimoPuntoSeguro: { x: 110, y: ALTURA_SUELO - 50 },
-        tiempoAtasco: 0
+        tiempoAtasco: 0,
+        municion: MUNICION_INICIAL,
+        cooldownBola: 0
       };
 
       const juego = {
@@ -1159,6 +1237,8 @@
         jugador.respawnY = ALTURA_SUELO - jugador.h;
         jugador.ultimoPuntoSeguro = { x: 110, y: ALTURA_SUELO - jugador.h };
         jugador.tiempoAtasco = 0;
+        jugador.municion = MUNICION_INICIAL;
+        jugador.cooldownBola = 0;
 
         juego.camaraX = 0;
         juego.adelantoCamara = 65;
@@ -1443,6 +1523,17 @@
           emitirPolvoNieve(jugador.x + jugador.w / 2, jugador.y + jugador.h, 7);
         }
 
+        // Lanzar bola de nieve con B: munición limitada y pequeña espera entre lanzamientos
+        jugador.cooldownBola = Math.max(0, jugador.cooldownBola - dt);
+        if (entrada.bolaRecienPresionada && jugador.cooldownBola <= 0) {
+          if (jugador.municion > 0) {
+            lanzarBolaNieve(nivel);
+          } else {
+            jugador.cooldownBola = 0.6;
+            agregarTextoFlotante(jugador.x + jugador.w / 2, jugador.y - 14, '¡Sin bolas! Busca nieve', '#b3e5fc');
+          }
+        }
+
         // Salto de altura variable
         let multGravedad = 1;
         if (jugador.vy < 0 && !entrada.saltoMantenido) {
@@ -1595,6 +1686,23 @@
           }
         }
 
+        // Montoncitos de nieve: recargan bolas y reaparecen pasado un rato
+        for (const monton of nivel.montonesNieve) {
+          if (!monton.disponible) {
+            monton.reaparece -= dt;
+            if (monton.reaparece <= 0) monton.disponible = true;
+            continue;
+          }
+          if (jugador.municion < MUNICION_MAXIMA && solapan(jugador, monton)) {
+            monton.disponible = false;
+            monton.reaparece = 15;
+            jugador.municion = Math.min(MUNICION_MAXIMA, jugador.municion + BOLAS_POR_MONTON);
+            AudioNavidad.sonidoRecarga();
+            agregarTextoFlotante(monton.x + monton.w / 2, monton.y - 12, `+${BOLAS_POR_MONTON} bolas`, '#b3e5fc');
+            emitirPolvoNieve(monton.x + monton.w / 2, monton.y + monton.h, 9);
+          }
+        }
+
         // Recoger Bastón de Caramelo (8s invencibilidad arcoíris)
         for (const baston of nivel.bastones) {
           if (baston.recogido) continue;
@@ -1612,7 +1720,11 @@
         for (const alce of nivel.alces) {
           if (!alce.vivo) continue;
 
-          alce.x += alce.vx * dt;
+          // Un alce congelado se queda quieto un momento y no hace daño al tocarlo
+          if (alce.congelado > 0) alce.congelado = Math.max(0, alce.congelado - dt);
+          const velFactor = alce.congelado > 0 ? 0 : 1;
+
+          alce.x += alce.vx * velFactor * dt;
           if (alce.x <= alce.minX) {
             alce.x = alce.minX;
             alce.vx = Math.abs(alce.vx);
@@ -1621,14 +1733,14 @@
             alce.vx = -Math.abs(alce.vx);
           }
           alce.dir = alce.vx >= 0 ? 1 : -1;
-          alce.faseCamino += dt * (Math.abs(alce.vx) * 0.085);
+          alce.faseCamino += dt * (Math.abs(alce.vx) * 0.085) * velFactor;
           alce.bufandaLag += (Math.sin(juego.tiempoGlobal * 8 + alce.x * 0.02) - alce.bufandaLag) * Math.min(1, dt * 8);
 
           if (alce.tipo === 'volador') {
             alce.y = alce.baseY + Math.sin(juego.tiempoGlobal * 2.8 + alce.x * 0.015) * 42;
           } else if (alce.tipo === 'saltarin') {
             if (alce.enSuelo) {
-              alce.saltoTimer -= dt;
+              alce.saltoTimer -= dt * velFactor;
               if (alce.saltoTimer <= 0) {
                 alce.vy = -450;
                 alce.enSuelo = false;
@@ -1649,7 +1761,19 @@
             const piesJugador = jugador.y + jugador.h;
             const cayendoSobreAlce = jugador.vy > 0 && piesJugador - jugador.vy * dt <= alce.y + 24;
 
-            if (jugador.bastonTiempo > 0 || cayendoSobreAlce) {
+            // Los alces voladores y los que llevan casco de hielo no se pisan
+            const inmunePisoton = alce.tipo === 'volador' || (alce.tipo === 'casco' && !alce.cascoRoto);
+
+            if (alce.congelado > 0 && jugador.bastonTiempo <= 0 && !cayendoSobreAlce) {
+              // Alce congelado: inofensivo, se puede rodear sin riesgo
+            } else if (cayendoSobreAlce && inmunePisoton && jugador.bastonTiempo <= 0) {
+              // Rebote suave (sin daño) y pista para el jugador
+              jugador.y = alce.y - jugador.h - 2;
+              jugador.vy = -520;
+              jugador.escalaX = 0.84;
+              jugador.escalaY = 1.2;
+              agregarTextoFlotante(alce.x + alce.w / 2, alce.y - 10, '¡Usa bolas de nieve! (B)', '#b3e5fc');
+            } else if (jugador.bastonTiempo > 0 || cayendoSobreAlce) {
               alce.vivo = false;
               if (cayendoSobreAlce && jugador.bastonTiempo <= 0) {
                 jugador.vy = -590;
@@ -1665,6 +1789,9 @@
             }
           }
         }
+
+        // Bolas de nieve en vuelo (impactan en alces, jefe y paredes)
+        actualizarBolasNieve(dt, nivel);
 
         // Actualización del Jefe Final y sus proyectiles
         actualizarJefe(dt, nivel);
@@ -1735,6 +1862,129 @@
         }
       }
 
+      // Lanza una bola de nieve en la dirección en que mira Chispa
+      function lanzarBolaNieve(nivel) {
+        jugador.municion -= 1;
+        jugador.cooldownBola = TIEMPO_ENTRE_BOLAS;
+        nivel.bolas.push({
+          x: jugador.x + jugador.w / 2 + jugador.dir * 14 - 7,
+          y: jugador.y + 14,
+          w: 14,
+          h: 14,
+          vx: jugador.dir * 560 + jugador.vx * 0.35,
+          vy: -150,
+          vida: 1.5,
+          rot: 0
+        });
+        AudioNavidad.sonidoLanzar();
+        jugador.escalaX = 1.1;
+        jugador.escalaY = 0.94;
+        emitirPolvoNieve(jugador.x + jugador.w / 2 + jugador.dir * 16, jugador.y + 22, 3);
+      }
+
+      // Una bola de nieve da a un alce: la primera lo congela (y rompe el casco), la segunda lo elimina
+      function golpearAlcePorBola(alce, nivel) {
+        alce.golpes += 1;
+        if (alce.golpes >= 2) {
+          alce.vivo = false;
+          AudioNavidad.sonidoAlce();
+          sumarPuntos(PUNTOS_ALCE, alce.x + alce.w / 2, alce.y - 8, '+3', '#76ff03', true);
+          emitirChispas(alce.x + alce.w / 2, alce.y + alce.h / 2, 18, [nivel.tema.bufandaAlce, '#ffffff', '#b3e5fc']);
+        } else {
+          alce.congelado = 1.8;
+          if (alce.tipo === 'casco') alce.cascoRoto = true;
+          AudioNavidad.sonidoHielo();
+          agregarTextoFlotante(alce.x + alce.w / 2, alce.y - 8, '¡Congelado!', '#b3e5fc');
+          emitirChispas(alce.x + alce.w / 2, alce.y + alce.h / 2, 12, ['#b3e5fc', '#ffffff', '#80deea']);
+        }
+      }
+
+      // Mueve las bolas, comprueba impactos y las retira
+      function actualizarBolasNieve(dt, nivel) {
+        for (let i = nivel.bolas.length - 1; i >= 0; i--) {
+          const b = nivel.bolas[i];
+          b.vy += 820 * dt;
+          b.x += b.vx * dt;
+          b.y += b.vy * dt;
+          b.vida -= dt;
+          b.rot += dt * 12;
+
+          let impacto = false;
+
+          for (const plat of nivel.plataformas) {
+            if (solapan(b, plat)) { impacto = true; break; }
+          }
+
+          if (!impacto) {
+            for (const alce of nivel.alces) {
+              if (!alce.vivo || !solapan(b, alce)) continue;
+              impacto = true;
+              golpearAlcePorBola(alce, nivel);
+              break;
+            }
+          }
+
+          const jefe = nivel.jefe;
+          if (!impacto && jefe && jefe.activado && !jefe.derrotado && solapan(b, jefe)) {
+            impacto = true;
+            danarJefe(nivel, 1, false);
+          }
+
+          if (impacto) {
+            AudioNavidad.sonidoImpactoNieve();
+            emitirPolvoNieve(b.x + b.w / 2, b.y + b.h / 2, 7);
+          }
+          if (impacto || b.vida <= 0 || b.y > ALTO + 60 || b.x < -40 || b.x > nivel.longitud + 40) {
+            nivel.bolas.splice(i, 1);
+          }
+        }
+      }
+
+      // Daño al jefe: pisotón = 2, bola de nieve = 1. Tiene una breve invulnerabilidad tras cada golpe
+      function danarJefe(nivel, cantidad, porPisoton) {
+        const jefe = nivel.jefe;
+        if (!jefe || jefe.derrotado || jefe.invul > 0) return false;
+
+        jefe.vidas = Math.max(0, jefe.vidas - cantidad);
+        jefe.invul = porPisoton ? 0.5 : 0.25;
+        juego.sacudida = porPisoton ? 0.25 : 0.1;
+        AudioNavidad.sonidoGolpeJefe();
+        emitirChispas(jefe.x + jefe.w / 2, jefe.y + 18, porPisoton ? 22 : 10, porPisoton ? ['#ffd54f', '#ffffff', '#ff5252'] : ['#ffffff', '#b3e5fc', '#80deea']);
+
+        if (jefe.vidas <= 0) {
+          jefe.derrotado = true;
+          nivel.proyectilesJefe.length = 0;
+          juego.sacudida = 0.38;
+          AudioNavidad.sonidoJefeDerrotado();
+          // +10 puntos extra que cuentan para el total, NO para los 90 del nivel
+          sumarPuntos(PUNTOS_JEFE, jefe.x + jefe.w / 2, jefe.y - 20, '+10 ¡Jefe vencido!', '#ffd54f', false);
+          jugador.municion = Math.min(MUNICION_MAXIMA, jugador.municion + 5);
+          // Explosión de regalos decorativos y confeti
+          emitirChispas(jefe.x + jefe.w / 2, jefe.y + jefe.h / 2, 46, ['#ff5252', '#69f0ae', '#ffd54f', '#40c4ff', '#e040fb', '#ffffff'], 340);
+          for (let g = 0; g < 10; g++) {
+            particulasEfecto.push({
+              x: jefe.x + jefe.w / 2,
+              y: jefe.y + jefe.h / 2,
+              vx: (Math.random() - 0.5) * 380,
+              vy: -200 - Math.random() * 280,
+              r: 8,
+              vida: 1.3,
+              vidaMax: 1.3,
+              color: ['#e53935', '#2e7d32', '#1e88e5', '#ffd54f'][g % 4],
+              estrella: false,
+              esRegalito: true
+            });
+          }
+        } else if (porPisoton) {
+          jefe.estadoIA = 'aturdido';
+          jefe.timerIA = 1.15;
+          agregarTextoFlotante(jefe.x + jefe.w / 2, jefe.y - 12, '¡Pisotón!', '#80d8ff');
+        } else {
+          agregarTextoFlotante(jefe.x + jefe.w / 2, jefe.y - 12, '¡Bolazo!', '#b3e5fc');
+        }
+        return true;
+      }
+
       function actualizarJefe(dt, nivel) {
         const jefe = nivel.jefe;
         if (!jefe) return;
@@ -1747,6 +1997,9 @@
         }
         if (jefe.avisoTimer > 0) {
           jefe.avisoTimer = Math.max(0, jefe.avisoTimer - dt);
+        }
+        if (jefe.invul > 0) {
+          jefe.invul = Math.max(0, jefe.invul - dt);
         }
 
         // Actualizar proyectiles del jefe (carámbanos, ondas, engranajes)
@@ -1773,7 +2026,7 @@
 
         if (!jefe.activado || jefe.derrotado) return;
 
-        const factorFuria = 1 + (jefe.vidasMax - jefe.vidas) * 0.14;
+        const factorFuria = 1 + (jefe.vidasMax - jefe.vidas) * 0.07;
         jefe.faseAnim += dt * (jefe.estadoIA === 'ataque' ? 12 : 5) * factorFuria;
 
         // Máquina de estados del jefe con ataques telegrafiados
@@ -1899,40 +2152,7 @@
             jugador.escalaY = 1.22;
 
             if (jefe.estadoIA !== 'aturdido') {
-              jefe.vidas -= 1;
-              juego.sacudida = 0.25;
-              AudioNavidad.sonidoGolpeJefe();
-              emitirChispas(jefe.x + jefe.w / 2, jefe.y + 18, 22, ['#ffd54f', '#ffffff', '#ff5252']);
-
-              if (jefe.vidas <= 0) {
-                jefe.derrotado = true;
-                jefe.vidas = 0;
-                nivel.proyectilesJefe.length = 0;
-                juego.sacudida = 0.38;
-                AudioNavidad.sonidoJefeDerrotado();
-                // +10 puntos extra que cuentan para el total, NO para los 90 del nivel
-                sumarPuntos(PUNTOS_JEFE, jefe.x + jefe.w / 2, jefe.y - 20, '+10 ¡Jefe vencido!', '#ffd54f', false);
-                // Explosión de regalos decorativos y confeti
-                emitirChispas(jefe.x + jefe.w / 2, jefe.y + jefe.h / 2, 46, ['#ff5252', '#69f0ae', '#ffd54f', '#40c4ff', '#e040fb', '#ffffff'], 340);
-                for (let g = 0; g < 10; g++) {
-                  particulasEfecto.push({
-                    x: jefe.x + jefe.w / 2,
-                    y: jefe.y + jefe.h / 2,
-                    vx: (Math.random() - 0.5) * 380,
-                    vy: -200 - Math.random() * 280,
-                    r: 8,
-                    vida: 1.3,
-                    vidaMax: 1.3,
-                    color: ['#e53935', '#2e7d32', '#1e88e5', '#ffd54f'][g % 4],
-                    estrella: false,
-                    esRegalito: true
-                  });
-                }
-              } else {
-                jefe.estadoIA = 'aturdido';
-                jefe.timerIA = 1.15;
-                agregarTextoFlotante(jefe.x + jefe.w / 2, jefe.y - 12, '¡Pisotón!', '#80d8ff');
-              }
+              danarJefe(nivel, 2, true);
             }
           } else if (jefe.estadoIA !== 'aturdido') {
             // El bastón evita el daño por contacto normal, pero NO el ataque especial del jefe
@@ -2516,7 +2736,7 @@
           ctx.fill();
         }
 
-        if (aturdido && Math.floor(juego.tiempoGlobal * 14) % 2 === 0) {
+        if ((aturdido || jefe.invul > 0) && Math.floor(juego.tiempoGlobal * 14) % 2 === 0) {
           ctx.globalAlpha = 0.72;
         }
 
@@ -3505,6 +3725,109 @@
         ctx.restore();
       }
 
+      // Bola de nieve en vuelo
+      function dibujarBolaNieve(b) {
+        const cx = b.x + b.w / 2;
+        const cy = b.y + b.h / 2;
+        ctx.save();
+        ctx.translate(cx, cy);
+        const g = ctx.createRadialGradient(0, 0, 3, 0, 0, 20);
+        g.addColorStop(0, 'rgba(200, 240, 255, 0.55)');
+        g.addColorStop(1, 'rgba(200, 240, 255, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, 20, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.rotate(b.rot);
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#90caf9';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 8.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(144, 202, 249, 0.55)';
+        ctx.beginPath();
+        ctx.arc(2.5, 2.5, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Montoncito de nieve que recarga bolas
+      function dibujarMontonNieve(m) {
+        const cx = m.x + m.w / 2;
+        const base = ALTURA_SUELO;
+        ctx.save();
+        ctx.globalAlpha = m.disponible ? 1 : 0.22;
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#90caf9';
+        ctx.lineWidth = 2;
+        [[-13, -9, 11], [11, -9, 11], [0, -20, 12]].forEach(([ox, oy, r]) => {
+          ctx.beginPath();
+          ctx.arc(cx + ox, base + oy, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        });
+        if (m.disponible) {
+          const pulso = 0.5 + 0.5 * Math.sin(juego.tiempoGlobal * 5 + m.x);
+          dibujarEstrella(cx + 14, base - 34, 4, 6 + pulso * 3, 2, '#fff59d');
+        }
+        ctx.restore();
+      }
+
+      // Cartel de madera con una pista (tutorial del nivel 1)
+      function dibujarCartel(x, texto) {
+        const base = ALTURA_SUELO;
+        ctx.save();
+        ctx.font = 'bold 15px Trebuchet MS, sans-serif';
+        const ancho = ctx.measureText(texto).width + 26;
+        ctx.fillStyle = '#5d4037';
+        ctx.fillRect(x - 4, base - 54, 8, 54);
+        ctx.fillStyle = '#a1743f';
+        ctx.strokeStyle = '#4e342e';
+        ctx.lineWidth = 2.4;
+        trazarRectRedondeado(x - ancho / 2, base - 94, ancho, 40, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fff8e1';
+        ctx.textAlign = 'center';
+        ctx.fillText(texto, x, base - 69);
+        ctx.restore();
+      }
+
+      // Casco de hielo en los alces que lo llevan y capa de hielo en los congelados
+      function dibujarEfectosAlce(alce) {
+        const cx = alce.x + alce.w / 2;
+        const cy = alce.y + alce.h;
+        if (alce.tipo === 'casco' && !alce.cascoRoto) {
+          const hx = cx + alce.dir * 18;
+          const hy = cy - 42;
+          ctx.save();
+          ctx.fillStyle = 'rgba(160, 235, 255, 0.62)';
+          ctx.strokeStyle = '#e0f7fa';
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          ctx.arc(hx, hy, 15.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+          ctx.beginPath();
+          ctx.ellipse(hx - 5, hy - 7, 5, 2.6, -0.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        if (alce.congelado > 0) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(150, 230, 255, 0.45)';
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2.4;
+          trazarRectRedondeado(alce.x - 5, alce.y - 14, alce.w + 10, alce.h + 16, 14);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
       // Dibuja el banderín de punto de control a mitad del nivel
       function dibujarBanderin(banderin) {
         const { x, y, activado, anim } = banderin;
@@ -4024,7 +4347,7 @@
 
         // Tarjeta de controles y récord
         ctx.fillStyle = 'rgba(10, 22, 48, 0.78)';
-        trazarRectRedondeado(ANCHO / 2 - 280, 260, 560, 145, 22);
+        trazarRectRedondeado(ANCHO / 2 - 280, 260, 560, 188, 22);
         ctx.fill();
         ctx.lineWidth = 3;
         ctx.strokeStyle = '#ffd54f';
@@ -4037,11 +4360,13 @@
 
         ctx.fillStyle = '#ffffff';
         ctx.font = 'bold 20px Trebuchet MS, sans-serif';
-        ctx.fillText('Mover: Flechas o A / D   •   Saltar: Espacio, W o ↑', ANCHO / 2, 348);
-        ctx.fillText('Pisar alces: +3 pts   •   Regalos: +5 pts   •   Pausa: P', ANCHO / 2, 380);
+        ctx.fillText('Mover: Flechas o A / D   •   Saltar: Espacio, W o ↑', ANCHO / 2, 342);
+        ctx.fillText('Bola de nieve: B   •   ¡Munición limitada!', ANCHO / 2, 372);
+        ctx.fillText('Alces: +3 pts   •   Regalos: +5 pts', ANCHO / 2, 402);
+        ctx.fillText('Pausa: P   •   Música: M', ANCHO / 2, 432);
 
         // Botón Jugar grande
-        dibujarBotonFestivo(ANCHO / 2 - 155, 445, 310, 76, '¡Jugar!', '#2e7d32', '#4caf50', () => {
+        dibujarBotonFestivo(ANCHO / 2 - 155, 466, 310, 76, '¡Jugar!', '#2e7d32', '#4caf50', () => {
           cambiarConFundido(() => {
             iniciarNivel(0, false);
             juego.estado = ESTADOS.JUGANDO;
@@ -4148,6 +4473,22 @@
         ctx.font = 'bold 17px Trebuchet MS, sans-serif';
         ctx.fillText(`Récord: ${juego.record}`, 790, 70);
 
+        // Contador de bolas de nieve (tecla B)
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#90caf9';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(276, 50, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.textAlign = 'left';
+        ctx.fillStyle = jugador.municion > 0 ? '#e3f2fd' : '#ff8a80';
+        ctx.font = 'bold 24px Trebuchet MS, sans-serif';
+        ctx.fillText(`x ${jugador.municion}`, 296, 59);
+        ctx.fillStyle = '#ffd54f';
+        ctx.font = 'bold 13px Trebuchet MS, sans-serif';
+        ctx.fillText('B: lanzar', 296, 79);
+
         // Botones de Pausa y Silencio en la esquina derecha
         dibujarBotonAudio(ANCHO - 265, 31);
 
@@ -4222,12 +4563,20 @@
           // 5 marcas individuales de vida del jefe
           const segW = 68, segH = 15, gap = 8;
           const inicioSegX = ANCHO / 2 - (segW * 5 + gap * 4) / 2;
-          for (let s = 0; s < jefe.vidasMax; s++) {
+          for (let s = 0; s < 5; s++) {
             const sx = inicioSegX + s * (segW + gap);
             const sy = jy + 30;
-            ctx.fillStyle = s < jefe.vidas ? '#ff5252' : 'rgba(255,255,255,0.16)';
+            // Cada marca vale 2 de vida: se vacía por mitades (bola = 1, pisotón = 2)
+            const llenado = Math.max(0, Math.min(2, jefe.vidas - s * 2)) / 2;
+            ctx.fillStyle = 'rgba(255,255,255,0.16)';
             trazarRectRedondeado(sx, sy, segW, segH, 6);
             ctx.fill();
+            if (llenado > 0) {
+              ctx.fillStyle = '#ff5252';
+              trazarRectRedondeado(sx, sy, Math.max(10, segW * llenado), segH, 6);
+              ctx.fill();
+            }
+            trazarRectRedondeado(sx, sy, segW, segH, 6);
             ctx.lineWidth = 1.6;
             ctx.strokeStyle = '#ffffff';
             ctx.stroke();
@@ -4252,7 +4601,7 @@
           ctx.fillText('¡Cuidado!', ANCHO / 2, 219);
           ctx.fillStyle = '#ffffff';
           ctx.font = 'bold 19px Trebuchet MS, sans-serif';
-          ctx.fillText(`¡Salta 5 veces sobre ${jefe.nombre}!`, ANCHO / 2, 246);
+          ctx.fillText('¡Pisa o lanza bolas de nieve!', ANCHO / 2, 246);
           ctx.restore();
         }
 
@@ -4376,6 +4725,20 @@
         dibujarBanderin(nivel.banderin);
         dibujarMeta(nivel.meta);
 
+        // Carteles de ayuda solo en el primer nivel
+        if (juego.nivelActual === 0) {
+          dibujarCartel(200, 'Moverse: ← → o A D');
+          dibujarCartel(415, 'Saltar: ESPACIO o ↑');
+          dibujarCartel(640, 'Bola de nieve: tecla B');
+        }
+
+        // Montoncitos de nieve (recargas)
+        for (const monton of nivel.montonesNieve) {
+          if (monton.x > camX - 80 && monton.x < camX + ANCHO + 80) {
+            dibujarMontonNieve(monton);
+          }
+        }
+
         // Regalos sin recoger
         for (const reg of nivel.regalos) {
           if (!reg.recogido && reg.x > camX - 80 && reg.x < camX + ANCHO + 80) {
@@ -4394,6 +4757,7 @@
         for (const alce of nivel.alces) {
           if (alce.vivo && alce.x > camX - 100 && alce.x < camX + ANCHO + 100) {
             dibujarAlce(alce, nivel.tema);
+            dibujarEfectosAlce(alce);
           }
         }
 
@@ -4403,6 +4767,11 @@
         }
         for (const pr of nivel.proyectilesJefe) {
           dibujarProyectilJefe(pr);
+        }
+
+        // Bolas de nieve en vuelo
+        for (const bola of nivel.bolas) {
+          dibujarBolaNieve(bola);
         }
 
         // Chispa (parpadea cuando está invencible tras recibir daño)

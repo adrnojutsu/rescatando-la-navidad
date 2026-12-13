@@ -175,6 +175,23 @@
       .boton-tactil.saltar { width: 25vw; height: 25vw; max-width: 130px; max-height: 130px; font-size: 4vw; }
     }
 
+  
+    /* ---- MODO HORIZONTAL EN CELULAR ----
+       Los botones se achican y se pegan a la franja del suelo (el 15 % de abajo),
+       para no tapar el escenario ni al personaje. Medidas en dvh = proporción de la altura de la pantalla. */
+    @media (orientation: landscape) and (pointer: coarse) {
+      #controles-tactiles {
+        padding: 0 max(8px, calc((100vw - 100dvh * 16 / 9) / 2 + 6px)) 1dvh;
+      }
+      .grupo-tactil { gap: 2dvh; align-items: flex-end; }
+      .boton-tactil {
+        width: 16dvh; height: 16dvh; font-size: 6dvh; border-width: 2px;
+        opacity: 0.72; box-shadow: 0 3px 8px rgba(0, 0, 0, 0.4);
+      }
+      .boton-tactil.bola { width: 16dvh; height: 16dvh; font-size: 7dvh; }
+      .boton-tactil.saltar { width: 18dvh; height: 18dvh; font-size: 3.6dvh; }
+      .boton-tactil.activo { opacity: 1; }
+    }
   </style>
 </head>
 <body>

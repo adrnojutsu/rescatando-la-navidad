@@ -31,6 +31,7 @@
       position: relative;
       width: 100vw;
       height: 100vh;
+      height: 100dvh;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -38,8 +39,10 @@
 
     canvas#lienzo {
       display: block;
-      max-width: 100%;
-      max-height: 100%;
+      /* Siempre cabe completo: ancho de pantalla o alto de pantalla, lo que limite primero */
+      width: min(100vw, calc(100vh * 16 / 9));
+      width: min(100vw, calc(100dvh * 16 / 9));
+      height: auto;
       aspect-ratio: 16 / 9;
       border-radius: 14px;
       box-shadow: 0 20px 60px rgba(0, 0, 0, 0.75), 0 0 0 3px rgba(255, 255, 255, 0.14);
@@ -107,6 +110,9 @@
       filter: brightness(1.25);
     }
 
+    /* Aviso para jugar en grande (solo celular en vertical) */
+    #aviso-vertical { display: none; }
+
     @media (max-width: 640px) {
       .boton-tactil {
         width: 64px;
@@ -127,11 +133,58 @@
         padding: 12px 14px;
       }
     }
+  
+    /* ---- MODO VERTICAL (celular de pie) ----
+       El juego ocupa todo el ancho arriba y los botones grandes quedan abajo, a la altura de los pulgares. */
+    @media (orientation: portrait) and (pointer: coarse) {
+      #contenedor-juego {
+        flex-direction: column;
+        justify-content: flex-start;
+        padding-top: env(safe-area-inset-top, 0px);
+      }
+      canvas#lienzo {
+        width: 100vw;
+        border-radius: 0;
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6);
+      }
+      #aviso-vertical {
+        display: block;
+        margin: 14px 14px 0;
+        text-align: center;
+        color: #cfe3ff;
+        font-size: 15px;
+        line-height: 1.4;
+      }
+      #aviso-vertical button {
+        margin-top: 10px;
+        font: inherit;
+        font-weight: 800;
+        color: #fff;
+        background: linear-gradient(180deg, #43a047, #1b5e20);
+        border: 3px solid rgba(255, 255, 255, 0.85);
+        border-radius: 16px;
+        padding: 12px 22px;
+      }
+      #controles-tactiles {
+        inset: auto 0 0 0;
+        padding: 0 3vw calc(env(safe-area-inset-bottom, 0px) + 5vh);
+      }
+      .grupo-tactil { gap: 2.5vw; align-items: flex-end; }
+      .boton-tactil { width: 19vw; height: 19vw; max-width: 104px; max-height: 104px; font-size: 7vw; }
+      .boton-tactil.bola { width: 20vw; height: 20vw; max-width: 108px; max-height: 108px; font-size: 8vw; }
+      .boton-tactil.saltar { width: 25vw; height: 25vw; max-width: 130px; max-height: 130px; font-size: 4vw; }
+    }
+
   </style>
 </head>
 <body>
   <div id="contenedor-juego">
     <canvas id="lienzo" width="1280" height="720"></canvas>
+
+    <div id="aviso-vertical">
+      💡 Se juega más grande con el celular acostado.
+      <br /><button id="btn-grande" type="button">⛶ Jugar en pantalla completa</button>
+    </div>
 
     <!-- Botones táctiles para jugar cómodamente en móvil o tableta -->
     <div id="controles-tactiles" aria-label="Controles táctiles">
@@ -643,6 +696,16 @@
         elemento.addEventListener('pointercancel', desactivar);
         elemento.addEventListener('pointerleave', desactivar);
       }
+
+      // Pantalla completa y, si el celular lo permite, pone el juego en horizontal
+      document.getElementById('btn-grande').addEventListener('click', async () => {
+        AudioNavidad.inicializar();
+        try {
+          const raiz = document.documentElement;
+          if (!document.fullscreenElement && raiz.requestFullscreen) await raiz.requestFullscreen();
+          if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape');
+        } catch (e) { /* iPhone u otros navegadores: basta con girar el celular */ }
+      });
 
       enlazarBotonTactil(document.getElementById('btn-izq'), 'tactilIzq');
       enlazarBotonTactil(document.getElementById('btn-der'), 'tactilDer');
